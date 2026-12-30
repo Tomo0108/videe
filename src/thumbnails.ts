@@ -25,6 +25,26 @@ export function captureFrame(video:HTMLVideoElement):Pick<MediaItem,'thumbnail'|
   context.drawImage(video,0,0,canvas.width,canvas.height);
   return {thumbnail:canvas.toDataURL('image/jpeg',.82),thumbnailVersion:THUMBNAIL_VERSION};
 }
+/** Turn an image (a data URL) clockwise by a quarter turn; resolves to a JPEG data URL. */
+export function rotateImage(src: string, degrees: number): Promise<string> {
+  const turn = ((Math.round(degrees / 90) * 90) % 360 + 360) % 360;
+  if (!turn) return Promise.resolve(src);
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      const sideways = turn % 180 !== 0;
+      const canvas = document.createElement('canvas');
+      canvas.width = sideways ? image.naturalHeight : image.naturalWidth;
+      canvas.height = sideways ? image.naturalWidth : image.naturalHeight;
+      const context = canvas.getContext('2d')!;
+      context.translate(canvas.width / 2, canvas.height / 2); context.rotate(turn * Math.PI / 180);
+      context.drawImage(image, -image.naturalWidth / 2, -image.naturalHeight / 2);
+      resolve(canvas.toDataURL('image/jpeg', .82));
+    };
+    image.onerror = () => reject(new Error('Could not read the image'));
+    image.src = src;
+  });
+}
 function abortError() {
   return new DOMException('Aborted', 'AbortError');
 }
@@ -137,7 +157,7 @@ async function generate(item: MediaItem, signal: AbortSignal, update: (id:string
     try {
       const frame = await window.videe.thumbnail(item.id);
       if (signal.aborted) return true;
-      if (needsThumbnail(item)) update(item.id, { thumbnail: frame.thumbnail, thumbnailVersion: THUMBNAIL_VERSION, duration: frame.duration || item.duration });
+      if (needsThumbnail(item)) update(item.id, { thumbnail: await rotateImage(frame.thumbnail, item.rotation || 0).catch(() => frame.thumbnail), thumbnailVersion: THUMBNAIL_VERSION, duration: frame.duration || item.duration });
       else if (frame.duration > 0) update(item.id, { duration: frame.duration });
       return true;
     } catch { if (signal.aborted) return true; }
@@ -156,7 +176,10 @@ async function generate(item: MediaItem, signal: AbortSignal, update: (id:string
     if (needsThumbnail(item)) {
       await waitForPaint(video, signal);
       if (signal.aborted) return true;
-      update(item.id, {...captureFrame(video), duration});
+      const frame = captureFrame(video);
+      if (item.rotation && frame.thumbnail) frame.thumbnail = await rotateImage(frame.thumbnail, item.rotation).catch(() => frame.thumbnail);
+      if (signal.aborted) return true;
+      update(item.id, {...frame, duration});
     } else if (duration > 0) {
       update(item.id, { duration });
     }

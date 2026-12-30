@@ -342,6 +342,29 @@ export function splitSegments(segments, time, duration, makeId = () => Math.rand
   return [...list.slice(0, index), { ...target, end: time }, { id: makeId(), start: time, end: target.end }, ...list.slice(index + 1)];
 }
 
+/** A quarter-turn rotation in degrees clockwise: 0, 90, 180 or 270. */
+export function quarterTurn(degrees) {
+  const value = Math.round((Number(degrees) || 0) / 90) * 90;
+  return ((value % 360) + 360) % 360;
+}
+
+/**
+ * Extra scale for a picture turned a quarter, so it still fits its box.
+ * `box` is the element (object-fit: contain), `video` the picture's own size.
+ */
+export function rotationFit(rotation, box, video) {
+  if (quarterTurn(rotation) % 180 === 0 || !(box.width > 0 && box.height > 0 && video.width > 0 && video.height > 0)) return 1;
+  const upright = Math.min(box.width / video.width, box.height / video.height);
+  const turned = Math.min(box.width / video.height, box.height / video.width);
+  return turned / upright;
+}
+
+/** ffmpeg filter that turns a picture clockwise by a quarter-turn rotation, or '' for none. */
+export function rotationFilter(rotation) {
+  const turn = quarterTurn(rotation);
+  return turn === 90 ? 'transpose=1' : turn === 180 ? 'hflip,vflip' : turn === 270 ? 'transpose=2' : '';
+}
+
 /** Total length that will be exported. */
 export function segmentsDuration(segments, duration) {
   const list = normalizeSegments(segments, duration);

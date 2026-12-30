@@ -3,7 +3,7 @@ import {Modal} from './Modal';
 import { mseStream, type MseStream } from './live-mse';
 import { MpvMedia } from './mpv-media';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowDownWideNarrow, ArrowUp, Camera, Check, LockKeyholeOpen, LockKeyhole, Loader2, Repeat, Repeat1, LayoutGrid, List, Info, SkipBack, ArrowLeft, Captions, Film, Folder, FolderOpen, Gauge, Layers, ListVideo, Maximize, Minimize, Pause, PictureInPicture2, Play, RotateCcw, Rewind, FastForward, Scissors, Search, Settings2, SkipForward, Trash2, Upload, Volume2, VolumeX, X, Zap, ZoomIn, ZoomOut, ChevronDown, ChevronRight, Ellipsis, Clock3, Heart, CircleHelp, BookOpen, Sparkles } from 'lucide-react';
+import { ArrowDown, ArrowDownWideNarrow, ArrowUp, Camera, Check, LockKeyholeOpen, LockKeyhole, Loader2, Repeat, Repeat1, RotateCw, LayoutGrid, List, Info, SkipBack, ArrowLeft, Captions, Film, Folder, FolderOpen, Gauge, Layers, ListVideo, Maximize, Minimize, Pause, PictureInPicture2, Play, RotateCcw, Rewind, FastForward, Scissors, Search, Settings2, SkipForward, Trash2, Upload, Volume2, VolumeX, X, Zap, ZoomIn, ZoomOut, ChevronDown, ChevronRight, Ellipsis, Clock3, Heart, CircleHelp, BookOpen, Sparkles } from 'lucide-react';
 import { normalizePreferences, nextOnEnded, SPEEDS, stepSpeed, type Preferences } from './preferences.mjs';
 import appPackage from '../package.json';
 import type { LucideIcon, LucideProps } from 'lucide-react';
@@ -13,11 +13,11 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 type OpenedFile = { url: string; path: string; name: string; type: string };
 /** Native iOS bridge (SceneDelegate.swift) for files opened from Files, Share or "Open in". */
 const VideeOpen = registerPlugin<{ takePending(): Promise<{ files: OpenedFile[] }>; release(options: { path: string }): Promise<void>; addListener(event: 'filesOpened', callback: () => void): Promise<PluginListenerHandle> }>('VideeOpen');
-import { isVideo, timeLabel, sizeLabel, toVtt, clampTime, clipLoop, codecLabel, codecName, timecode, normalizeSegments, splitSegments, segmentsDuration } from './media.mjs';
+import { isVideo, timeLabel, sizeLabel, toVtt, clampTime, clipLoop, codecLabel, codecName, timecode, normalizeSegments, splitSegments, segmentsDuration, quarterTurn, rotationFit } from './media.mjs';
 import {Organization,readCollections,importedName,type Collection} from './organization';
 import {placeInFolders,sourceFolderGroups,sourceFolderName,moveToFolder} from './collections.mjs';
 import {SecuritySettings} from './security';
-import {useThumbnails} from './thumbnails';
+import {rotateImage, useThumbnails} from './thumbnails';
 import { compareMedia, DEFAULT_DIR, nextSortPref, readFolderSort, sortKey, writeFolderSort, type LibrarySort } from './library-sort.mjs';
 import { EditorPanel, ExportDialog, newSegmentId, type Segment } from './Editor';
 import { Sidebar, type View } from './Sidebar';
@@ -100,6 +100,10 @@ export default function App() {
   const [embeddedTracks,setEmbeddedTracks] = useState<{index:number;label:string;language:string}[]>([]);
   const [isFullscreen,setIsFullscreen] = useState(false);
   const [videoZoom,setVideoZoom] = useState(1); const [videoPan,setVideoPan] = useState({x:0,y:0});
+  // Turning the picture: `spin` only ever grows by 90° so the turn animates the short way round;
+  // the video keeps its rotation (0–270) in the library. `frameBox` sizes the turned picture to fit.
+  const [spin,setSpin] = useState(0); const [turning,setTurning] = useState(false); const turnTimer = useRef(0);
+  const [frameBox,setFrameBox] = useState({width:0,height:0}); const [videoDims,setVideoDims] = useState({width:0,height:0}); const surfaceRef = useRef<HTMLDivElement>(null);
   // Playback engine: direct decoding, or FFmpeg live conversion for formats that stutter or fail.
   const [engine,setEngine] = useState<Engine>('direct'); const engineRef = useRef<Engine>('direct'); const liveOffset = useRef(0); const mpvMedia = useRef<MpvMedia | null>(null); const mpvReady = useRef(false); const mpvBlocked = useRef(new Set<string>()); const mpvRetried = useRef(new Set<string>()); const mse = useRef<MseStream | null>(null); const noRepack = useRef(new Set<string>()); const mpvSurface = useRef<HTMLDivElement>(null); const mediaHandlers = useRef<Record<string, () => void>>({});
   const [analysis,setAnalysis] = useState<Analysis|null>(null); const analysisRef = useRef<Analysis|null>(null);
@@ -326,7 +330,7 @@ export default function App() {
     window.clearTimeout(liveSeekTimer.current); pendingSeek.current = null; seekOnLoad.current = null; firstLoad.current = true; recoveries.current = 0; triedLive.current = false; stopAt.current = null;
     engineRef.current = 'direct'; liveOffset.current = 0; analysisRef.current = null;
     setEngine('direct'); setAnalysis(null); setFrameStats(null); setFilmstrip([]); filmstripFor.current = ''; setSegments([]); setSelectedSegment(null); past.current = []; future.current = []; setPreviewEdits(false);
-    setAb({a:null,b:null}); setLooping(false); activeRef.current = item.id; setActiveId(item.id); setSource(''); setPlaying(false); setError(''); setLoading(true); setPosition(0); setDuration(0); setSubtitle(null); setEmbeddedTracks([]); setChrome(true); setVideoZoom(1); setVideoPan({x:0,y:0}); lastSave.current = 0; lastPositionPaint.current = 0;
+    setAb({a:null,b:null}); setLooping(false); activeRef.current = item.id; setActiveId(item.id); setSource(''); setPlaying(false); setError(''); setLoading(true); setPosition(0); setDuration(0); setSubtitle(null); setEmbeddedTracks([]); setChrome(true); setVideoZoom(1); setVideoPan({x:0,y:0}); setSpin(quarterTurn(item.rotation)); setTurning(false); setVideoDims({width:0,height:0}); lastSave.current = 0; lastPositionPaint.current = 0;
     try {
       let src: string;
       if(item.native && window.videe) {
@@ -552,6 +556,17 @@ export default function App() {
     return {x:Math.max(-maxX,Math.min(maxX,x)),y:Math.max(-maxY,Math.min(maxY,y))};
   }, []);
   const resetVideoView = useCallback(() => { setVideoZoom(1); setVideoPan({x:0,y:0}); }, []);
+  /** Turn the picture 90° clockwise and remember it for this video. The file itself isn't changed. */
+  const rotateVideo = useCallback(() => {
+    const id = activeRef.current; const item = itemsRef.current.find(i => i.id === id); if (!id || !item) return;
+    const next = quarterTurn((item.rotation || 0) + 90);
+    updateItem(id, {rotation: next});
+    // Library previews show the video the way it's watched.
+    if (item.thumbnail) void rotateImage(item.thumbnail, 90).then(thumbnail => { const current = itemsRef.current.find(i => i.id === id); if (current?.thumbnail === item.thumbnail) updateItem(id, {thumbnail}); }).catch(() => {});
+    setTurning(true); window.clearTimeout(turnTimer.current); turnTimer.current = window.setTimeout(() => setTurning(false), 320);
+    setSpin(value => value + 90); setVideoPan({x:0,y:0});
+    showOsd(t('Rotation {n}°', {n: next}));
+  }, [updateItem, showOsd]);
   /** Step the picture's magnification (100% → 125% → 150% → 200% → 300% → 400%), keeping the view inside the frame. */
   const zoomVideo = useCallback((direction: -1 | 1) => {
     setVideoZoom(current => {
@@ -570,8 +585,10 @@ export default function App() {
         else (video as HTMLVideoElement & {webkitEnterFullscreen?:()=>void}).webkitEnterFullscreen?.();
       }
       requestAnimationFrame(() => requestAnimationFrame(() => {
-        const contain = Math.min(stage.clientWidth / video.videoWidth, stage.clientHeight / video.videoHeight);
-        const cover = Math.max(stage.clientWidth / video.videoWidth, stage.clientHeight / video.videoHeight);
+        const sideways = quarterTurn(itemsRef.current.find(i => i.id === activeRef.current)?.rotation) % 180 !== 0;
+        const width = sideways ? video.videoHeight : video.videoWidth, height = sideways ? video.videoWidth : video.videoHeight;
+        const contain = Math.min(stage.clientWidth / width, stage.clientHeight / height);
+        const cover = Math.max(stage.clientWidth / width, stage.clientHeight / height);
         setVideoZoom(Math.max(1,cover / contain)); setVideoPan({x:0,y:0});
       }));
     } catch { notify(t('Full screen is not available on this device.')); }
@@ -582,13 +599,16 @@ export default function App() {
     if (!item || !video) return;
     const at = pendingSeek.current ?? now();
     if (item.native && window.videe?.snapshot) {
-      try { const file = await window.videe.snapshot(item.id, at); if (file) notifyAction(t('Frame saved.'), t('Show in folder'), () => void window.videe?.revealFile(file)); }
+      try { const file = await window.videe.snapshot(item.id, at, quarterTurn(item.rotation)); if (file) notifyAction(t('Frame saved.'), t('Show in folder'), () => void window.videe?.revealFile(file)); }
       catch { notify(t('Could not save this frame.')); }
       return;
     }
     if (!video.videoWidth) { notify(t('Start playback, then try again.')); return; }
-    const canvas = document.createElement('canvas'); canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-    canvas.getContext('2d')!.drawImage(video, 0, 0);
+    const turn = quarterTurn(item.rotation); const sideways = turn % 180 !== 0;
+    const canvas = document.createElement('canvas'); canvas.width = sideways ? video.videoHeight : video.videoWidth; canvas.height = sideways ? video.videoWidth : video.videoHeight;
+    const context = canvas.getContext('2d')!;
+    context.translate(canvas.width / 2, canvas.height / 2); context.rotate(turn * Math.PI / 180);
+    context.drawImage(video, -video.videoWidth / 2, -video.videoHeight / 2);
     canvas.toBlob(blob => {
       if (!blob) { notify(t('Could not save this frame.')); return; }
       const url = URL.createObjectURL(blob); const link = document.createElement('a');
@@ -709,7 +729,9 @@ export default function App() {
       const result = await window.videe.exportVideo(id, {...options, segments: parts, duration});
       if (!result) return;
       if (options.destination === 'apply' && result.src) {
-        updateItem(id, { size: result.size, position: 0, duration: 0, loopA: undefined, loopB: undefined, thumbnail: undefined, thumbnailVersion: 0 });
+        // A rotation chosen in the export is now part of the picture, so the player stops turning it on top.
+        const rotation = quarterTurn((itemsRef.current.find(i => i.id === id)?.rotation || 0) - (options.mode === 'copy' ? 0 : options.rotate || 0));
+        updateItem(id, { size: result.size, position: 0, duration: 0, loopA: undefined, loopB: undefined, thumbnail: undefined, thumbnailVersion: 0, rotation }); setSpin(rotation);
         segmentsRef.current = []; setSegments([]); setSelectedSegment(null); past.current = []; future.current = []; setPreviewEdits(false);
         setAb({ a: null, b: null }); setLooping(false); engineRef.current = 'direct'; liveOffset.current = 0; setEngine('direct'); rememberEngine(id);
         startFromBeginning.current = true; playAfterLoad.current = false; firstLoad.current = true; filmstripFor.current = ''; setFilmstrip([]);
@@ -764,13 +786,14 @@ export default function App() {
       else if (e.key === ',' || e.key === '.') { e.preventDefault(); video?.pause(); if (engineRef.current === 'live') playAfterLoad.current = false; seek(time + (e.key === '.' ? 1 / fps : -1 / fps)); showOsd(timecode(Math.max(0, time + (e.key === '.' ? 1 / fps : -1 / fps)), fps)); }
       else if (key === 'e') { e.preventDefault(); toggleEditor(); }
       else if (key === 'f') void fullscreen();
+      else if (key === 'r') { e.preventDefault(); rotateVideo(); }
       else if (key === 'm') { setMuted(value => { showOsd(value ? t('Sound on') : t('Muted')); return !value; }); }
       else if (key === 'c') { if (subtitle || embeddedTracks.length) setCaptions(value => { showOsd(value ? t('Subtitles off') : t('Subtitles on')); return !value; }); else setModal('subtitles'); }
       revealChrome();
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, [togglePlay, seek, fullscreen, modal, deleteIds, infoId, controlsLocked, minimized, subtitle, embeddedTracks.length, revealChrome, now, fps, editing, markIn, markOut, splitAtPlayhead, deleteSegment, undo, redo, snapshot, toggleEditor, showOsd]);
+  }, [togglePlay, seek, fullscreen, modal, deleteIds, infoId, controlsLocked, minimized, subtitle, embeddedTracks.length, revealChrome, now, fps, editing, markIn, markOut, splitAtPlayhead, deleteSegment, undo, redo, snapshot, toggleEditor, showOsd, rotateVideo]);
   useEffect(() => {
     if (!active || !('mediaSession' in navigator)) return;
     const session = navigator.mediaSession;
@@ -830,6 +853,16 @@ export default function App() {
     })();
     return () => { cancelled = true; };
   }, [engine, source, subtitle?.url, captions]);
+  // The turned picture is scaled to fit the video area, so its size follows the area's.
+  useEffect(() => {
+    const surface = surfaceRef.current; if (!surface || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => setFrameBox({width: entry.contentRect.width, height: entry.contentRect.height}));
+    observer.observe(surface);
+    return () => observer.disconnect();
+  }, [activeId]);
+  useEffect(() => () => window.clearTimeout(turnTimer.current), []);
+  // mpv turns the picture itself (and keeps it fitted to its window).
+  useEffect(() => { const media = mpvMedia.current; if (engine === 'mpv' && media) media.rotate = quarterTurn(spin); }, [engine, source, spin]);
   // mpv draws in a native window over the page. Keep it on the video area, clear of the header,
   // the control bar and anything open on top (menus, dialogs), and hide it when there's no video.
   const mpvBlocked2 = !!modal || moreOpen;
@@ -888,6 +921,7 @@ export default function App() {
     const first = firstLoad.current; firstLoad.current = false;
     const probed = analysisRef.current?.info.duration || 0;
     const finiteDuration = live ? (probed || durationRef.current) : (Number.isFinite(video.duration) ? video.duration : 0);
+    setVideoDims({width: video.videoWidth, height: video.videoHeight});
     setDuration(finiteDuration); durationRef.current = finiteDuration; video.playbackRate = prefs.speed; video.volume = prefs.volume; setLoading(false);
     if (live) recoveries.current = 0;
     if (finiteDuration) updateItem(activeId,{duration:finiteDuration});
@@ -1006,9 +1040,9 @@ export default function App() {
     try { await window.videe.useOriginal(id); rememberEngine(id); const refreshed = await window.videe.analyzeVideo(id).catch(() => null); analysisRef.current = refreshed; setAnalysis(refreshed); await switchEngine(refreshed?.plan.mode === 'direct' ? 'direct' : 'live'); rememberEngine(id); }
     catch (e) { notify(errorText(e, 'Could not remove the playback copy.')); }
   };
-  const removeFromLibrary = async (ids: string[]) => {
+  const removeFromLibrary = async (ids: string[], quiet = false) => {
     const unique = [...new Set(ids)].filter(id => itemsRef.current.some(item => item.id === id));
-    if (!unique.length) { setDeleteIds(null); return; }
+    if (!unique.length) { if (!quiet) setDeleteIds(null); return false; }
     try {
       for (const id of unique) {
         const item = itemsRef.current.find(current => current.id === id);
@@ -1027,9 +1061,34 @@ export default function App() {
       setItems(next);
       setSelected(current => current.filter(id => !unique.includes(id)));
       saveCollections(collectionsRef.current.map(collection => ({ ...collection, ids: collection.ids.filter(id => !unique.includes(id)) })));
-      setDeleteIds(null);
-    } catch { notify(t('Could not remove this video. Cancel any active conversion first.')); }
+      if (!quiet) setDeleteIds(null);
+      return true;
+    } catch { if (!quiet) notify(t('Could not remove this video. Cancel any active conversion first.')); return false; }
   };
+  const removeFromLibraryRef = useRef(removeFromLibrary); removeFromLibraryRef.current = removeFromLibrary;
+  // Desktop: videos whose file was moved, renamed or deleted leave the library on their own. The check
+  // runs at launch, whenever the window comes back to the front, and when the player closes. The video
+  // on screen is left alone, and so are videos on a drive that isn't connected.
+  const pruneRunning = useRef(false); const pruneAt = useRef(0);
+  useEffect(() => {
+    if (!ready || !window.videe?.missingVideos) return;
+    const prune = async (force = false) => {
+      if (pruneRunning.current || (!force && Date.now() - pruneAt.current < 3000)) return;
+      const ids = itemsRef.current.filter(item => item.native && item.id !== activeRef.current).map(item => item.id);
+      if (!ids.length) return;
+      pruneRunning.current = true; pruneAt.current = Date.now();
+      try {
+        const missing = (await window.videe!.missingVideos!(ids)).filter(id => id !== activeRef.current);
+        if (missing.length && await removeFromLibraryRef.current(missing, true)) notify(missing.length === 1 ? t('Removed a video from the library because its file was moved or deleted.') : t('Removed {count} videos from the library because their files were moved or deleted.', { count: missing.length }));
+      } catch { /* Try again next time. */ }
+      finally { pruneRunning.current = false; }
+    };
+    void prune(true);
+    const onFocus = () => { void prune(); };
+    const onVisible = () => { if (document.visibilityState === 'visible') void prune(); };
+    window.addEventListener('focus', onFocus); document.addEventListener('visibilitychange', onVisible);
+    return () => { window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onVisible); };
+  }, [ready, activeId, notify]);
   const confirmDelete = async () => { if (deleteIds?.length) await removeFromLibrary(deleteIds); };
   const deleteCollection = async (collection: Collection) => {
     if (collection.kind === 'folder') await removeFromLibrary(collection.ids);
@@ -1145,6 +1204,7 @@ export default function App() {
   const engineLabel = engine === 'live' && !source.startsWith('blob:') ? t('Smooth playback') : analysis?.converted === 'edited' ? t('Edited copy') : '';
   const jobPercent = conversion !== null && conversionTotal ? Math.min(100, conversion / conversionTotal * 100) : 0;
   const blockingJob = conversion !== null && jobKind !== 'export';
+  const turnFit = rotationFit(spin, frameBox, videoDims);
   const locationName = currentCollection ? currentCollection.name : view === 'continue' ? t('Continue watching') : view === 'favorites' ? t('Favorites') : t('All videos');
   const LocationIcon = currentCollection ? (currentCollection.kind === 'playlist' ? ListVideo : Folder) : Layers;
   const showFolders = !scope && view === 'all' && !query && folders.length > 0;
@@ -1174,9 +1234,9 @@ export default function App() {
     <main id="main" tabIndex={-1} className={editing && watching ? 'editing' : undefined}>
       {active && <section className={`player-view${minimized ? ' mini-player' : ''}`} aria-label={minimized ? t('Mini player') : t('Video player')}>
         <div className="player-stage" ref={stageRef} data-chrome={chrome || controlsLocked || editing || moreOpen ? 'on' : 'off'} onPointerMove={() => revealChrome()} onPointerLeave={event => { if (event.pointerType === 'mouse') leaveChrome(); }}>
-          <div className="video-surface" inert={controlsLocked}>
+          <div className="video-surface" ref={surfaceRef} inert={controlsLocked}>
             {source && engine === 'mpv' && <div ref={mpvSurface} className="mpv-surface" onClick={handleVideoClick as unknown as React.MouseEventHandler<HTMLDivElement>} onDoubleClick={handleVideoDoubleClick as unknown as React.MouseEventHandler<HTMLDivElement>}/>}
-            {source && engine !== 'mpv' && <video key={source} ref={videoRef} src={source} playsInline preload={engine === 'live' ? 'auto' : 'metadata'} muted={muted} loop={prefs.repeat==='one' && !(looping && ab.b!==null) && engine === 'direct'} data-zoomed={videoZoom>1?'' : undefined} style={{transform:`translate(${videoPan.x}px, ${videoPan.y}px) scale(${videoZoom})`}} onClick={handleVideoClick} onDoubleClick={handleVideoDoubleClick} onWheel={handleVideoWheel} onPointerDown={startVideoPan} onPointerMove={moveVideoPan} onPointerUp={endVideoPan} onPointerCancel={endVideoPan} onLoadedMetadata={loaded} onPlay={()=>setPlaying(true)} onPause={()=>{setPlaying(false);saveProgress();}} onWaiting={()=>setLoading(true)} onPlaying={()=>setLoading(false)} onCanPlay={()=>setLoading(false)} onTimeUpdate={handleTimeUpdate} onEnded={handleEnded} onError={handleVideoError}>{subtitle?.url && <track key={subtitle.url} kind="subtitles" src={subtitle.url} srcLang="ja" label={subtitle.name} default onLoad={shiftCues}/>}</video>}
+            {source && engine !== 'mpv' && <video key={source} ref={videoRef} src={source} playsInline preload={engine === 'live' ? 'auto' : 'metadata'} muted={muted} loop={prefs.repeat==='one' && !(looping && ab.b!==null) && engine === 'direct'} data-zoomed={videoZoom>1?'' : undefined} data-turning={turning?'':undefined} style={{transform:`translate(${videoPan.x}px, ${videoPan.y}px) scale(${videoZoom}) rotate(${spin}deg) scale(${turnFit})`}} onClick={handleVideoClick} onDoubleClick={handleVideoDoubleClick} onWheel={handleVideoWheel} onPointerDown={startVideoPan} onPointerMove={moveVideoPan} onPointerUp={endVideoPan} onPointerCancel={endVideoPan} onLoadedMetadata={loaded} onPlay={()=>setPlaying(true)} onPause={()=>{setPlaying(false);saveProgress();}} onWaiting={()=>setLoading(true)} onPlaying={()=>setLoading(false)} onCanPlay={()=>setLoading(false)} onTimeUpdate={handleTimeUpdate} onEnded={handleEnded} onError={handleVideoError}>{subtitle?.url && <track key={subtitle.url} kind="subtitles" src={subtitle.url} srcLang="ja" label={subtitle.name} default onLoad={shiftCues}/>}</video>}
             {loading && !error && !blockingJob && <div className="loading-overlay" role="status"><Loader2 size={28} className="spin"/><span className="sr-only">{t('Loading…')}</span></div>}
             {blockingJob && !error && <div className="cut-progress" role="status"><Loader2 size={28} className="spin"/><span>{t('Creating playback copy')} · {conversionTotal ? `${Math.round(jobPercent)}%` : timeLabel(conversion ?? 0)}</span><progress className="job-progress" max={100} value={jobPercent}/><button className="secondary-button" onClick={() => void window.videe?.cancelConversion()}>{t('Cancel')}</button></div>}
             {osd && <div className="player-osd" role="status" aria-live="polite">{osd}</div>}
@@ -1224,6 +1284,7 @@ export default function App() {
                   <IconButton icon={Camera} label={t('Save frame')} disabled={!source || !!error} onClick={() => void snapshot()}/>
                   <IconButton icon={Info} label={t('Playback details')} onClick={() => setModal('playback')}/>
                   <IconButton icon={PictureInPicture2} label={t('Picture in Picture')} onClick={() => void pictureInPicture()}/>
+                  <IconButton icon={RotateCw} label={t('Rotate video')} className="rotate-button" disabled={!source || !!error} onClick={rotateVideo}/>
                   <div className="zoom-control" role="group" aria-label={t('Video zoom')}>
                     <IconButton icon={ZoomOut} label={t('Zoom out')} disabled={!source || !!error || videoZoom <= 1} onClick={() => zoomVideo(-1)}/>
                     <button type="button" className="zoom-level" aria-label={t('Reset zoom')} title={t('Reset zoom')} disabled={!source || !!error || videoZoom === 1} onClick={resetVideoView}>{Math.round(videoZoom * 100)}%</button>
@@ -1294,7 +1355,7 @@ export default function App() {
     </Modal>}
     {modal === 'guide' && <QuickGuide version={appPackage.version} onClose={() => setModal(null)} onStartTour={startTour}/>}
     {tourOpen && <ProductTour prefs={prefs} setPrefs={setPrefs} desktop={!!window.videe} onOpenGuide={() => { closeTour(); setModal('guide'); }} onClose={closeTour}/>}
-    {modal === 'export' && active && <ExportDialog native={!!active.native && !!window.videe?.exportVideo} appHref={nativeShell ? undefined : siteHref} duration={duration} segments={segments} sourceHeight={analysis?.info.video?.height || 0} onClose={() => setModal(null)} onExport={options => void runExport(options)}/>}
+    {modal === 'export' && active && <ExportDialog native={!!active.native && !!window.videe?.exportVideo} appHref={nativeShell ? undefined : siteHref} duration={duration} segments={segments} sourceHeight={analysis?.info.video?.height || 0} rotation={quarterTurn(active.rotation)} onClose={() => setModal(null)} onExport={options => void runExport(options)}/>}
     {modal === 'playback' && active && <Modal title={t('Playback details')} onClose={() => setModal(null)}>
       <p className="delete-filename">{active.name}</p>
       {analysis ? <>

@@ -1,4 +1,4 @@
-export interface MediaItem { id: string; name: string; originalName?: string; size: number; type: string; added: number; duration: number; position: number; favorite: boolean; lastPlayed: number; loopA?: number; loopB?: number; thumbnail?: string; thumbnailVersion?: number; blob?: Blob; native?: boolean; sessionUrl?: string; /** Playback engine the viewer picked for this file (smooth playback or original). */ engine?: 'direct' | 'live' }
+export interface MediaItem { id: string; name: string; originalName?: string; size: number; type: string; added: number; duration: number; position: number; favorite: boolean; lastPlayed: number; loopA?: number; loopB?: number; thumbnail?: string; thumbnailVersion?: number; /** How the picture is turned for viewing, in degrees clockwise (0, 90, 180 or 270). The file itself is untouched. */ rotation?: number; blob?: Blob; native?: boolean; sessionUrl?: string; /** Playback engine the viewer picked for this file (smooth playback or original). */ engine?: 'direct' | 'live' }
 
 // Media bytes are stored once. Library reads and progress updates only touch metadata.
 const storedBlobs = new Set<string>();
