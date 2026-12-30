@@ -22,7 +22,7 @@ contextBridge.exposeInMainWorld('videe', {
   useOriginal: id => ipcRenderer.invoke('use-original', id),
   thumbnail: id => ipcRenderer.invoke('thumbnail', id),
   filmstrip: (id, count) => ipcRenderer.invoke('filmstrip', id, count),
-  snapshot: (id, time) => ipcRenderer.invoke('snapshot', id, time),
+  snapshot: (id, time, rotation) => ipcRenderer.invoke('snapshot', id, time, rotation),
   exportVideo: (id, options) => ipcRenderer.invoke('export-video', id, options),
   revealFile: file => ipcRenderer.invoke('reveal-file', file),
   revealVideo: id => ipcRenderer.invoke('reveal-video', id),

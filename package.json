@@ -33,6 +33,7 @@
     "guide:release": "node scripts/build-release-guide.mjs",
     "test:playback": "node scripts/verify-playback.mjs",
     "test:mini-player": "node scripts/verify-mini-player.mjs",
+    "test:rotate": "node scripts/verify-rotate.mjs",
     "test:ui": "node scripts/verify-tahoe.mjs",
     "test:tools": "node scripts/verify-tools.mjs",
     "test:editor": "node scripts/verify-editor.mjs",

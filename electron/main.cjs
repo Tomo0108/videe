@@ -491,12 +491,12 @@ app.whenReady().then(async () => {
     await Promise.all([worker(), worker(), worker()]);
     return results;
   });
-  register('snapshot', async (id, time) => {
+  register('snapshot', async (id, time, rotation) => {
     const entry = registry[id];
     if (!entry) throw new Error('Video not found.');
     const input = entry.converted || entry.path;
-    const data = await grabFrame(input, Math.max(0, Number(time) || 0), '', 'png');
-    const { timecode } = await media();
+    const { timecode, rotationFilter } = await media();
+    const data = await grabFrame(input, Math.max(0, Number(time) || 0), rotationFilter(rotation), 'png');
     const stamp = timecode(time, 100).slice(0, 8).replace(/:/g, '-');
     const base = basename(entry.path, extname(entry.path));
     const result = await dialog.showSaveDialog(win, { title: i18n.t('Save frame'), defaultPath: join(app.getPath('pictures'), `${base} ${stamp}.png`), filters: [{ name: i18n.t('PNG image'), extensions: ['png'] }] });

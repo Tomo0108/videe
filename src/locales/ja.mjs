@@ -402,6 +402,8 @@ export const JA = {
   'Original': '元のまま',
   'Frame rate': 'フレームレート',
   'Rotate': '回転',
+  'Rotate video': '映像を回転',
+  'Rotation {n}°': '回転 {n}°',
   '90° clockwise': '時計回りに 90°',
   '90° counterclockwise': '反時計回りに 90°',
   'Hardware encoding': 'ハードウェアエンコード',

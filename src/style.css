@@ -1776,3 +1776,7 @@ input[role=switch]:checked { box-shadow: none; }
 .video-grid:not(.video-list) .video-card .video-favorite, .video-grid:not(.video-list) .video-select input, .duration-label, .info-hero-time { backdrop-filter: none; -webkit-backdrop-filter: none; }
 .video-grid:not(.video-list) .video-select input, .video-grid:not(.video-list) .video-select:hover input { box-shadow: none; }
 .video-grid:not(.video-list) .video-select input:not(:checked) { background: #00000080; }
+
+/* Rotate video: the quarter turn animates; panning and zooming stay immediate. */
+.video-surface video[data-turning] { transition: transform var(--duration-sheet) var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .video-surface video[data-turning] { transition: none; } }
