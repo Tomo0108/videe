@@ -6,6 +6,7 @@ const { PassThrough, Readable } = require('node:stream');
 const { mediaResponse } = require('./media-response.cjs');
 const { MpvEngine } = require('./mpv.cjs');
 const { collectVideoPaths, folderGroupName, openablePaths } = require('./folder.cjs');
+const { missingVideoIds } = require('./missing.cjs');
 const fs = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
@@ -429,6 +430,11 @@ app.whenReady().then(async () => {
     mpv.place({ x: rect.x, y: rect.y, width: rect.width, height: rect.height, holes });
   });
   register('mpv-stop', async () => { await mpv?.stop(); });
+  register('missing-videos', async ids => {
+    if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string')) throw new Error('Video not found.');
+    // A video being converted or exported stays until that job ends.
+    return missingVideoIds(registry, ids.filter(id => processJob?.id !== id));
+  });
   register('forget-video', async id => { if (processJob?.id === id) throw new Error('Cancel the conversion before removing this video.'); if (liveJob?.id === id) stopLive(); const entry = registry[id]; if (entry?.converted) await fs.rm(entry.converted, { force: true }); delete registry[id]; await persist(); });
   register('set-language', async value => {
     if (!i18n.setLanguage(value)) return;
@@ -485,12 +491,12 @@ app.whenReady().then(async () => {
     await Promise.all([worker(), worker(), worker()]);
     return results;
   });
-  register('snapshot', async (id, time) => {
+  register('snapshot', async (id, time, rotation) => {
     const entry = registry[id];
     if (!entry) throw new Error('Video not found.');
     const input = entry.converted || entry.path;
-    const data = await grabFrame(input, Math.max(0, Number(time) || 0), '', 'png');
-    const { timecode } = await media();
+    const { timecode, rotationFilter } = await media();
+    const data = await grabFrame(input, Math.max(0, Number(time) || 0), rotationFilter(rotation), 'png');
     const stamp = timecode(time, 100).slice(0, 8).replace(/:/g, '-');
     const base = basename(entry.path, extname(entry.path));
     const result = await dialog.showSaveDialog(win, { title: i18n.t('Save frame'), defaultPath: join(app.getPath('pictures'), `${base} ${stamp}.png`), filters: [{ name: i18n.t('PNG image'), extensions: ['png'] }] });

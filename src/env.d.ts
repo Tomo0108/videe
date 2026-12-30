@@ -25,13 +25,15 @@ declare global {
       useOriginal(id: string): Promise<void>;
       thumbnail(id: string): Promise<{ thumbnail: string; duration: number }>;
       filmstrip(id: string, count: number): Promise<(string | null)[]>;
-      snapshot(id: string, time: number): Promise<string | null>;
+      snapshot(id: string, time: number, rotation?: number): Promise<string | null>;
       exportVideo(id: string, options: ExportOptions): Promise<null | { path: string; size: number; src?: string; record?: MediaItem | null }>;
       revealFile(file: string): Promise<void>;
       revealVideo(id: string): Promise<void>;
       cacheInfo(): Promise<{ bytes: number }>;
       clearCache(): Promise<{ freed: number }>;
       forgetVideo(id: string): Promise<void>;
+      /** Ids whose file was moved, renamed or deleted (videos on an unplugged drive are not listed). */
+      missingVideos?(ids: string[]): Promise<string[]>;
       convertVideo(id: string): Promise<string>;
       cancelConversion(): Promise<void>;
       setLanguage?(language: 'ja' | 'en'): Promise<void>;

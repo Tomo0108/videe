@@ -15,7 +15,7 @@ const net = require('node:net');
 const { spawn } = require('node:child_process');
 
 const PROPERTIES = ['time-pos', 'duration', 'pause', 'eof-reached', 'dwidth', 'dheight', 'paused-for-cache', 'seeking', 'idle-active'];
-const SETTABLE = new Set(['pause', 'speed', 'volume', 'mute', 'loop-file', 'sub-visibility', 'sid', 'aid', 'hwdec', 'video-zoom', 'video-pan-x', 'video-pan-y']);
+const SETTABLE = new Set(['video-rotate', 'pause', 'speed', 'volume', 'mute', 'loop-file', 'sub-visibility', 'sid', 'aid', 'hwdec', 'video-zoom', 'video-pan-x', 'video-pan-y']);
 const COMMANDS = new Set(['seek', 'sub-add', 'sub-remove', 'stop', 'frame-step', 'frame-back-step']);
 
 function libraryPath() {

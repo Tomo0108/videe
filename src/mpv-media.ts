@@ -96,6 +96,8 @@ export class MpvMedia extends EventTarget {
   set volume(value: number) { this.level = value; void this.bridge.set('volume', Math.round(Math.max(0, Math.min(1, value)) * 100)); }
   get muted() { return this.silent; }
   set muted(value: boolean) { this.silent = value; void this.bridge.set('mute', value); }
+  /** Picture rotation, degrees clockwise (mpv's video-rotate). */
+  set rotate(value: number) { void this.bridge.set('video-rotate', value).catch(() => {}); }
   get loop() { return this.looping; }
   set loop(value: boolean) { if (value === this.looping) return; this.looping = value; void this.bridge.set('loop-file', value ? 'inf' : 'no'); }
 

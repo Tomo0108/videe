@@ -204,13 +204,14 @@ export function EditorPanel(props:EditorProps) {
 
 const RESOLUTIONS = [{value:0,label:'Original'},{value:2160,label:'2160p (4K)'},{value:1440,label:'1440p'},{value:1080,label:'1080p'},{value:720,label:'720p'},{value:480,label:'480p'}];
 
-export function ExportDialog({native,appHref,duration,segments,sourceHeight,onClose,onExport}:{native:boolean;appHref?:string;duration:number;segments:Segment[];sourceHeight:number;onClose:()=>void;onExport:(options:Omit<ExportOptions,'segments'|'duration'>)=>void}) {
+export function ExportDialog({native,appHref,duration,segments,sourceHeight,rotation=0,onClose,onExport}:{native:boolean;appHref?:string;duration:number;segments:Segment[];sourceHeight:number;rotation?:number;onClose:()=>void;onExport:(options:Omit<ExportOptions,'segments'|'duration'>)=>void}) {
   const [mode,setMode] = useState<'encode'|'copy'>('encode');
   const [codec,setCodec] = useState<'h264'|'hevc'>('h264');
   const [quality,setQuality] = useState<'high'|'standard'|'small'>('high');
   const [height,setHeight] = useState(0);
   const [audio,setAudio] = useState(true);
-  const [rotate,setRotate] = useState(0);
+  // Start from how the video is turned in the player, so the saved file looks the same.
+  const [rotate,setRotate] = useState(rotation);
   const [fps,setFps] = useState(0);
   const [hardware,setHardware] = useState(false);
   const [destination,setDestination] = useState<'file'|'apply'>('file');
@@ -228,7 +229,7 @@ export function ExportDialog({native,appHref,duration,segments,sourceHeight,onCl
         <label className="setting-row"><span>{t('Quality')}</span><select aria-label={t('Quality')} value={quality} onChange={e => setQuality(e.target.value as 'high'|'standard'|'small')}><option value="high">{t('High')}</option><option value="standard">{t('Standard')}</option><option value="small">{t('Small file')}</option></select></label>
         <label className="setting-row"><span>{t('Resolution')}</span><select aria-label={t('Resolution')} value={height} onChange={e => setHeight(Number(e.target.value))}>{RESOLUTIONS.filter(option => !option.value || !sourceHeight || option.value < sourceHeight).map(option => <option key={option.value} value={option.value}>{t(option.label)}</option>)}</select></label>
         <label className="setting-row"><span>{t('Frame rate')}</span><select aria-label={t('Frame rate')} value={fps} onChange={e => setFps(Number(e.target.value))}><option value={0}>{t('Original')}</option><option value={24}>24 fps</option><option value={25}>25 fps</option><option value={30}>30 fps</option><option value={60}>60 fps</option></select></label>
-        <label className="setting-row"><span>{t('Rotate')}</span><select aria-label={t('Rotate')} value={rotate} onChange={e => setRotate(Number(e.target.value))}><option value={0}>{t('None')}</option><option value={90}>{t('90° clockwise')}</option><option value={180}>180°</option><option value={270}>90° counterclockwise</option></select></label>
+        <label className="setting-row"><span>{t('Rotate')}</span><select aria-label={t('Rotate')} value={rotate} onChange={e => setRotate(Number(e.target.value))}><option value={0}>{t('None')}</option><option value={90}>{t('90° clockwise')}</option><option value={180}>180°</option><option value={270}>{t('90° counterclockwise')}</option></select></label>
         {codec === 'h264' && <label className="setting-row"><span>{t('Hardware encoding')}<small>{t('Faster on supported GPUs, slightly larger files.')}</small></span><input type="checkbox" role="switch" aria-label={t('Hardware encoding')} checked={hardware} onChange={e => setHardware(e.target.checked)}/></label>}
       </>}
       <label className="setting-row"><span>{t('Audio')}</span><input type="checkbox" role="switch" aria-label={t('Include audio')} checked={audio} onChange={e => setAudio(e.target.checked)}/></label>
@@ -238,6 +239,6 @@ export function ExportDialog({native,appHref,duration,segments,sourceHeight,onCl
       {destination === 'file' && <label className="setting-row"><span>{t('Add to library')}</span><input type="checkbox" role="switch" aria-label={t('Add to library')} checked={addToLibrary} onChange={e => setAddToLibrary(e.target.checked)}/></label>}
     </div>
     </fieldset>
-    <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>{t('Cancel')}</button><button type="button" className="primary-button" disabled={!native || output < 0.25} onClick={() => onExport({mode,codec,quality,height,audio,rotate,fps,hardware,destination,addToLibrary})}>{t('Export')}</button></div>
+    <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>{t('Cancel')}</button><button type="button" className="primary-button" disabled={!native || output < 0.25} onClick={() => onExport({mode,codec,quality,height,audio,rotate:copy?0:rotate,fps,hardware,destination,addToLibrary})}>{t('Export')}</button></div>
   </Modal>;
 }
