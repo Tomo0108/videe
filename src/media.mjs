@@ -350,12 +350,18 @@ export function segmentsDuration(segments, duration) {
 
 const QUALITY = { h264: { high: 18, standard: 21, small: 26 }, hevc: { high: 20, standard: 24, small: 28 } };
 
+/** x264/x265 presets for export: much faster than "medium" at the same CRF, with little change in quality. */
+export const EXPORT_PRESET = { h264: 'veryfast', hevc: 'fast' };
+
 /**
- * Re-encode export arguments (everything after `-i input`).
+ * Re-encode export arguments, inputs included (everything before the output file).
+ * Each kept segment is its own input that starts with `-ss` (a fast keyframe seek, then
+ * frame-accurate decoding) and stops after `-t`, so ffmpeg never decodes the parts that are cut.
+ * @param {string} input
  * @param {{segments:{start:number,end:number}[], codec?:'h264'|'hevc', quality?:'high'|'standard'|'small', height?:number, audio?:boolean, rotate?:number, fps?:number, encoder?:string}} options
- * @param {{duration:number, hasAudio:boolean}} source
+ * @param {{duration:number, hasAudio:boolean, bitrate?:number}} source
  */
-export function exportEncodeArgs(options, source) {
+export function exportEncodeArgs(input, options, source) {
   const parts = normalizeSegments(options.segments, source.duration);
   const keep = parts.length ? parts : [{ start: 0, end: source.duration }];
   const audio = options.audio !== false && source.hasAudio;
@@ -367,22 +373,25 @@ export function exportEncodeArgs(options, source) {
   else if (rotate === 270) post.push('transpose=2');
   if (options.fps) post.push(`fps=${Number(options.fps)}`);
   post.push('scale=trunc(iw/2)*2:trunc(ih/2)*2', 'format=yuv420p');
-  const filters = [];
-  keep.forEach((part, i) => {
-    const end = Number.isFinite(part.end) && part.end < source.duration - 0.001 ? `:end=${stamp(part.end)}` : '';
-    filters.push(`[0:V:0]trim=start=${stamp(part.start)}${end},setpts=PTS-STARTPTS[v${i}]`);
-    if (audio) filters.push(`[0:a:0]atrim=start=${stamp(part.start)}${end},asetpts=PTS-STARTPTS[a${i}]`);
+  const inputs = keep.flatMap(part => {
+    const toEnd = !(Number.isFinite(part.end) && part.end < source.duration - 0.001);
+    return [...(part.start > 0 ? ['-ss', stamp(part.start)] : []), ...(toEnd ? [] : ['-t', stamp(part.end - part.start)]), '-i', input];
   });
-  const pads = keep.map((_, i) => audio ? `[v${i}][a${i}]` : `[v${i}]`).join('');
-  filters.push(`${pads}concat=n=${keep.length}:v=1:a=${audio ? 1 : 0}${audio ? '[cv][a]' : '[cv]'}`);
-  filters.push(`[cv]${post.join(',')}[v]`);
+  const pads = keep.map((_, i) => audio ? `[${i}:V:0][${i}:a:0]` : `[${i}:V:0]`).join('');
+  const filters = [`${pads}concat=n=${keep.length}:v=1:a=${audio ? 1 : 0}${audio ? '[cv][a]' : '[cv]'}`, `[cv]${post.join(',')}[v]`];
   const codec = options.codec === 'hevc' ? 'hevc' : 'h264';
   const crf = String(QUALITY[codec][options.quality || 'standard'] ?? QUALITY[codec].standard);
   const encoder = options.encoder || '';
-  const video = encoder && encoder !== 'libx264'
-    ? ['-c:v', encoder, '-b:v', options.quality === 'high' ? '24M' : options.quality === 'small' ? '6M' : '12M']
-    : codec === 'hevc' ? ['-c:v', 'libx265', '-preset', 'medium', '-crf', crf, '-tag:v', 'hvc1'] : ['-c:v', 'libx264', '-preset', 'medium', '-crf', crf, '-profile:v', 'high'];
-  return ['-filter_complex', filters.join(';'), '-map', '[v]', ...(audio ? ['-map', '[a]', '-c:a', 'aac', '-b:a', '256k'] : ['-an']), ...video];
+  let video;
+  if (encoder && encoder !== 'libx264' && encoder !== 'libx265') {
+    // Hardware encoders take a bitrate. Never ask for much more than the source has.
+    const target = (options.quality === 'high' ? 24 : options.quality === 'small' ? 6 : 12) * 1e6 * (codec === 'hevc' ? 0.6 : 1);
+    const cap = source.bitrate > 0 ? Math.max(2e6, source.bitrate * 1.2) : Infinity;
+    video = ['-c:v', encoder, '-b:v', String(Math.round(Math.min(target, cap))), ...(codec === 'hevc' ? ['-tag:v', 'hvc1'] : [])];
+  } else video = codec === 'hevc'
+    ? ['-c:v', 'libx265', '-preset', EXPORT_PRESET.hevc, '-crf', crf, '-tag:v', 'hvc1', '-x265-params', 'log-level=error']
+    : ['-c:v', 'libx264', '-preset', EXPORT_PRESET.h264, '-crf', crf, '-profile:v', 'high'];
+  return [...inputs, '-filter_complex', filters.join(';'), '-map', '[v]', ...(audio ? ['-map', '[a]', '-c:a', 'aac', '-b:a', '256k'] : ['-an']), ...video];
 }
 
 /** Lossless (stream copy) export: one ffmpeg call per segment, then concat. */

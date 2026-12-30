@@ -19,18 +19,27 @@ test('split divides the segment under the playhead', () => {
   assert.equal(splitSegments(whole, 4, 10, id), whole);
   assert.deepEqual(splitSegments(whole, 7, 10, id).map(s => [s.start, s.end]), [[0, 4], [4, 7], [7, 10]]);
 });
-test('re-encode export trims, concatenates and applies output options', () => {
-  const args = exportEncodeArgs({ segments: [{ start: 1, end: 2 }, { start: 5, end: 10 }], codec: 'h264', quality: 'high', height: 720, rotate: 90, fps: 30 }, { duration: 10, hasAudio: true });
-  const graph = args[1];
-  assert.match(graph, /\[0:V:0\]trim=start=1\.000:end=2\.000,setpts=PTS-STARTPTS\[v0\]/);
-  assert.match(graph, /\[0:V:0\]trim=start=5\.000,setpts/);
-  assert.match(graph, /\[v0\]\[a0\]\[v1\]\[a1\]concat=n=2:v=1:a=1\[cv\]\[a\]/);
+test('re-encode export seeks to each kept segment, concatenates and applies output options', () => {
+  const args = exportEncodeArgs('/in.mp4', { segments: [{ start: 1, end: 2 }, { start: 5, end: 10 }], codec: 'h264', quality: 'high', height: 720, rotate: 90, fps: 30 }, { duration: 10, hasAudio: true });
+  // Only the kept parts are read: one seeking input per segment, the last one runs to the end.
+  assert.deepEqual(args.slice(0, 10), ['-ss', '1.000', '-t', '1.000', '-i', '/in.mp4', '-ss', '5.000', '-i', '/in.mp4']);
+  const graph = args[args.indexOf('-filter_complex') + 1];
+  assert.doesNotMatch(graph, /trim/);
+  assert.match(graph, /\[0:V:0\]\[0:a:0\]\[1:V:0\]\[1:a:0\]concat=n=2:v=1:a=1\[cv\]\[a\]/);
   assert.match(graph, /scale=-2:'min\(720,ih\)',transpose=1,fps=30/);
-  assert.deepEqual(args.slice(-8), ['-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-profile:v', 'high']);
-  assert.ok(args.includes('[a]')); assert.ok(args.includes('18'));
-  const silent = exportEncodeArgs({ segments: [], codec: 'hevc', audio: false }, { duration: 10, hasAudio: true });
-  assert.ok(silent.includes('-an')); assert.ok(silent.includes('libx265')); assert.ok(silent.includes('hvc1'));
-  assert.ok(exportEncodeArgs({ segments: [], encoder: 'h264_videotoolbox', quality: 'small' }, { duration: 5, hasAudio: false }).includes('6M'));
+  assert.deepEqual(args.slice(-8), ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-profile:v', 'high']);
+  assert.ok(args.includes('[a]'));
+  const whole = exportEncodeArgs('/in.mp4', { segments: [] }, { duration: 10, hasAudio: true });
+  assert.deepEqual(whole.slice(0, 3), ['-i', '/in.mp4', '-filter_complex']);
+  const silent = exportEncodeArgs('/in.mp4', { segments: [], codec: 'hevc', audio: false }, { duration: 10, hasAudio: true });
+  assert.ok(silent.includes('-an')); assert.ok(silent.includes('libx265')); assert.ok(silent.includes('hvc1')); assert.ok(silent.includes('fast'));
+  assert.match(silent[silent.indexOf('-filter_complex') + 1], /^\[0:V:0\]concat=n=1:v=1:a=0\[cv\]/);
+  assert.ok(exportEncodeArgs('/in.mp4', { segments: [], encoder: 'h264_videotoolbox', quality: 'small' }, { duration: 5, hasAudio: false }).includes('6000000'));
+  // A hardware encoder never asks for far more bits than the source has.
+  const capped = exportEncodeArgs('/in.mp4', { segments: [], encoder: 'h264_nvenc', quality: 'high' }, { duration: 5, hasAudio: false, bitrate: 5e6 });
+  assert.equal(capped[capped.indexOf('-b:v') + 1], '6000000');
+  const hevc = exportEncodeArgs('/in.mp4', { segments: [], codec: 'hevc', encoder: 'hevc_videotoolbox', quality: 'high' }, { duration: 5, hasAudio: false });
+  assert.equal(hevc[hevc.indexOf('-b:v') + 1], '14400000'); assert.ok(hevc.includes('hvc1'));
 });
 test('lossless export copies each segment and builds a safe concat list', () => {
   assert.deepEqual(exportCopySegmentArgs('/in.mkv', { start: 2, end: 5 }, '/out.mkv', false).slice(3, 9), ['-ss', '2.000', '-i', '/in.mkv', '-t', '3.000']);

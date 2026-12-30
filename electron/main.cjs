@@ -101,12 +101,14 @@ function testEncoder(encoder) {
     child.on('close', code => { clearTimeout(timer); resolve(code === 0); });
   });
 }
-function hardwareEncoder() {
-  return (encoderPromise ||= (async () => {
-    const candidates = process.platform === 'darwin' ? ['h264_videotoolbox'] : process.platform === 'win32' ? ['h264_nvenc', 'h264_qsv', 'h264_amf'] : [];
-    for (const encoder of candidates) if (await testEncoder(encoder)) return encoder;
-    return '';
-  })());
+let hevcEncoderPromise;
+async function firstWorkingEncoder(candidates) {
+  for (const encoder of candidates) if (await testEncoder(encoder)) return encoder;
+  return '';
+}
+function hardwareEncoder(codec = 'h264') {
+  if (codec === 'hevc') return (hevcEncoderPromise ||= firstWorkingEncoder(process.platform === 'darwin' ? ['hevc_videotoolbox'] : process.platform === 'win32' ? ['hevc_nvenc', 'hevc_qsv', 'hevc_amf'] : []));
+  return (encoderPromise ||= firstWorkingEncoder(process.platform === 'darwin' ? ['h264_videotoolbox'] : process.platform === 'win32' ? ['h264_nvenc', 'h264_qsv', 'h264_amf'] : []));
 }
 async function probeKey(input) {
   const stat = await fs.stat(input);
@@ -548,9 +550,16 @@ app.whenReady().then(async () => {
             await runFfmpeg(id, ['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', ...(ext === 'mp4' || ext === 'mov' || ext === 'm4v' ? ['-movflags', '+faststart'] : []), temp], { offset: total, total });
           }
         } else {
-          const encoder = options.hardware ? await hardwareEncoder() : '';
-          const args = lib.exportEncodeArgs({ ...options, segments: keep, encoder: options.codec === 'hevc' ? '' : encoder }, { duration, hasAudio: info.audio.length > 0 });
-          await runFfmpeg(id, ['-i', input, ...args, '-movflags', '+faststart', temp], { total });
+          const codec = options.codec === 'hevc' ? 'hevc' : 'h264';
+          const encoder = options.hardware ? await hardwareEncoder(codec) : '';
+          const source = { duration, hasAudio: info.audio.length > 0, bitrate: info.bitrate };
+          const encode = encoder => runFfmpeg(id, [...lib.exportEncodeArgs(input, { ...options, segments: keep, encoder }, source), '-movflags', '+faststart', temp], { total });
+          try { await encode(encoder); }
+          catch (error) {
+            // A GPU that passed the tiny probe can still refuse a real video (size, profile): finish on the CPU.
+            if (!encoder || (error instanceof Error && error.message === 'Cancelled.')) throw error;
+            await encode('');
+          }
         }
       });
       await fs.rename(temp, output);

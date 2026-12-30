@@ -212,7 +212,7 @@ export function ExportDialog({native,appHref,duration,segments,sourceHeight,onCl
   const [audio,setAudio] = useState(true);
   const [rotate,setRotate] = useState(0);
   const [fps,setFps] = useState(0);
-  const [hardware,setHardware] = useState(false);
+  const [hardware,setHardware] = useState(true);
   const [destination,setDestination] = useState<'file'|'apply'>('file');
   const [addToLibrary,setAddToLibrary] = useState(true);
   const output = segmentsDuration(segments, duration);
@@ -229,7 +229,7 @@ export function ExportDialog({native,appHref,duration,segments,sourceHeight,onCl
         <label className="setting-row"><span>{t('Resolution')}</span><select aria-label={t('Resolution')} value={height} onChange={e => setHeight(Number(e.target.value))}>{RESOLUTIONS.filter(option => !option.value || !sourceHeight || option.value < sourceHeight).map(option => <option key={option.value} value={option.value}>{t(option.label)}</option>)}</select></label>
         <label className="setting-row"><span>{t('Frame rate')}</span><select aria-label={t('Frame rate')} value={fps} onChange={e => setFps(Number(e.target.value))}><option value={0}>{t('Original')}</option><option value={24}>24 fps</option><option value={25}>25 fps</option><option value={30}>30 fps</option><option value={60}>60 fps</option></select></label>
         <label className="setting-row"><span>{t('Rotate')}</span><select aria-label={t('Rotate')} value={rotate} onChange={e => setRotate(Number(e.target.value))}><option value={0}>{t('None')}</option><option value={90}>{t('90° clockwise')}</option><option value={180}>180°</option><option value={270}>90° counterclockwise</option></select></label>
-        {codec === 'h264' && <label className="setting-row"><span>{t('Hardware encoding')}<small>{t('Faster on supported GPUs, slightly larger files.')}</small></span><input type="checkbox" role="switch" aria-label={t('Hardware encoding')} checked={hardware} onChange={e => setHardware(e.target.checked)}/></label>}
+        <label className="setting-row"><span>{t('Hardware encoding')}<small>{t('Faster on supported GPUs, slightly larger files.')}</small></span><input type="checkbox" role="switch" aria-label={t('Hardware encoding')} checked={hardware} onChange={e => setHardware(e.target.checked)}/></label>
       </>}
       <label className="setting-row"><span>{t('Audio')}</span><input type="checkbox" role="switch" aria-label={t('Include audio')} checked={audio} onChange={e => setAudio(e.target.checked)}/></label>
     </div>
