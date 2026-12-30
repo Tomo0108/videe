@@ -37,7 +37,7 @@ try {
  assert.equal(await page.getByRole('button',{name:'Playback tools',exact:true}).count(),0);
  await page.locator('video').evaluate(v=>v.pause());
  await page.getByRole('button',{name:'Next video',exact:true}).click();
- await page.getByRole('heading',{name:'Second.mp4',exact:true}).waitFor();
+ await page.getByRole('heading',{name:'Second',exact:true}).waitFor();
  await page.waitForFunction(()=>document.querySelector('video')?.readyState>=2);
  await page.getByRole('button',{name:'Loop',exact:true}).click();
  assert.equal(await page.getByRole('slider',{name:'Loop end',exact:true}).count(),0);

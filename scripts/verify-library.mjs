@@ -39,10 +39,10 @@ try {
   await page.getByRole('button',{name:'Play Alpha.mp4'}).locator('.video-thumbnail').click(); // The list row button uses display: contents.
   await page.waitForFunction(()=>document.querySelector('.player-view video')?.readyState>=2);
   await page.getByRole('button',{name:'Next video',exact:true}).click();
-  await page.getByRole('heading',{name:'Zulu.mp4',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'Zulu',exact:true}).waitFor();
   await page.waitForFunction(()=>document.querySelector('.player-view video')?.readyState>=2);
   await page.getByRole('button',{name:'Previous video',exact:true}).click();
-  await page.getByRole('heading',{name:'Alpha.mp4',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'Alpha',exact:true}).waitFor();
   await page.getByRole('button',{name:'Back to library'}).click();
   await page.getByRole('button',{name:'Info for Zulu.mp4',exact:true}).click();
   await page.getByRole('heading',{name:'Video info'}).waitFor();

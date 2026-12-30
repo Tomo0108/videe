@@ -61,3 +61,18 @@ export function compareMedia(a, b, sort, dir) {
   else delta = (a.lastPlayed || a.added) - (b.lastPlayed || b.added);
   return delta * sign || a.name.localeCompare(b.name, 'en', { numeric: true });
 }
+
+/** Text folded for search: full-width/half-width and case ignored, katakana read as hiragana.
+ * @param {string} text */
+export function searchFold(text) {
+  return text.normalize('NFKC').toLocaleLowerCase().replace(/[\u30a1-\u30f6]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+}
+
+/** True when every word of the query appears in the name, in any order.
+ * @param {string} name @param {string} query */
+export function matchesQuery(name, query) {
+  const words = searchFold(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const haystack = searchFold(name);
+  return words.every(word => haystack.includes(word));
+}

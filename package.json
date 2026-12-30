@@ -42,6 +42,7 @@
     "test:collections": "node scripts/verify-collections.mjs",
     "test:folder": "node scripts/verify-folder.mjs",
     "test:rename": "node scripts/verify-rename.mjs",
+    "test:shortcuts": "node scripts/verify-shortcuts.mjs",
     "test:guide": "node scripts/verify-guide.mjs",
     "bench:desktop": "node scripts/bench-desktop.mjs"
   },

@@ -19,7 +19,7 @@ import {Organization,readCollections,importedName,type Collection} from './organ
 import {placeInFolders,sourceFolderGroups,sourceFolderName,moveToFolder} from './collections.mjs';
 import {SecuritySettings} from './security';
 import {rotateImage, useThumbnails} from './thumbnails';
-import { compareMedia, DEFAULT_DIR, nextSortPref, readFolderSort, sortKey, writeFolderSort, type LibrarySort } from './library-sort.mjs';
+import { compareMedia, DEFAULT_DIR, matchesQuery, nextSortPref, readFolderSort, sortKey, writeFolderSort, type LibrarySort } from './library-sort.mjs';
 import { EditorPanel, ExportDialog, newSegmentId, type Segment } from './Editor';
 import { Sidebar, type View } from './Sidebar';
 import { VideoCard, FolderCard, extension, type CardActions } from './VideoCard';
@@ -71,6 +71,23 @@ function LoopRangeIcon({ size = 18, color, absoluteStrokeWidth: _absoluteStrokeW
   return <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" {...props}><path d="M5 12h14" stroke={ink} strokeWidth="2.4"/><circle cx="5" cy="12" r="3.3" fill={ink}/><circle cx="19" cy="12" r="3.3" fill={ink}/></svg>;
 }
 function IconButton({ icon: Icon, label, onClick, disabled, active, className = '' }: { icon: LucideIcon | typeof LoopRangeIcon; label: string; onClick?: () => void; disabled?: boolean; active?: boolean; className?: string }) { return <button className={`icon-button ${active ? 'active' : ''} ${className}`} onClick={onClick} disabled={disabled} aria-pressed={active} aria-label={label} title={label}><Icon size={18} strokeWidth={1.8} aria-hidden="true"/></button>; }
+/** True when the focused control uses this key itself (typing, a slider's arrows, a button's Space),
+ *  so the player's shortcut must not also act on it. Other keys still reach the player, so clicking a
+ *  control never leaves the keyboard shortcuts dead. */
+function ownsKey(e: KeyboardEvent) {
+  const target = e.target as HTMLElement | null;
+  if (!target?.closest) return false;
+  if (target.closest('textarea,select,[contenteditable]:not([contenteditable="false"])')) return true;
+  const input = target.closest('input');
+  if (input) {
+    const type = input.type;
+    if (type === 'range') return /^(Arrow|Home$|End$|Page)/.test(e.key);
+    if (type === 'checkbox' || type === 'radio') return e.key === ' ' || e.key.startsWith('Arrow');
+    return true;
+  }
+  if (target.closest('button,summary,a,[role="button"]')) return e.key === ' ' || e.key === 'Enter';
+  return false;
+}
 function withTimeout<T>(promise: Promise<T>, ms: number) { return Promise.race([promise, new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))]); }
 export default function App() {
   const [items, setItems] = useState<MediaItem[]>([]); const itemsRef = useRef(items); itemsRef.current = items;
@@ -133,6 +150,9 @@ export default function App() {
   const fps = analysis?.info.video?.fps && analysis.info.video.fps < 241 ? analysis.info.video.fps : 30;
   const notify = useCallback((text: string) => setToast({text}), []);
   const notifyAction = useCallback((text: string, label: string, run: () => void) => setToast({text,action:{label,run}}), []);
+  // Resuming partway through says so, with a way back to the start.
+  const seekRef = useRef<(seconds: number) => void>(() => {});
+  const offerStartOver = useCallback((at: number) => { if (at >= 5) notifyAction(t('Resumed from {time}', { time: timeLabel(at) }), t('Start over'), () => seekRef.current(0)); }, [notifyAction]);
   const showOsd = useCallback((text: string) => { setOsd(text); window.clearTimeout(osdTimer.current); osdTimer.current = window.setTimeout(() => setOsd(''), 1100); }, []);
   /** Current position in source time, including the live stream offset. */
   const now = useCallback(() => { const video = videoRef.current; const t = video?.currentTime || 0; return engineRef.current === 'live' ? liveOffset.current + t : t; }, []);
@@ -355,6 +375,7 @@ export default function App() {
           const resumeAt = (!startFromBeginning.current || forceResume.current) && (prefsRef.current.resume || forceResume.current) && stored < length - 2 ? stored : 0;
           updateItem(item.id, {lastPlayed: Date.now()});
           await startLive(item.id, resumeAt, continuePlayback);
+          if (sequence === openSequence.current) offerStartOver(resumeAt);
           loadSubtitles(item, sequence);
           return;
         }
@@ -375,7 +396,7 @@ export default function App() {
       setSource(src); updateItem(item.id, {lastPlayed: Date.now()});
       loadSubtitles(item, sequence);
     } catch(e) { if(sequence === openSequence.current) { setError(errorText(e, 'Could not open this video.')); setLoading(false); } }
-  }, [conversion,minimized,notify,saveProgress,updateItem,startLive,loadSubtitles,engineChoice]);
+  }, [conversion,minimized,notify,saveProgress,updateItem,startLive,loadSubtitles,engineChoice,offerStartOver]);
   /** Switch the active video between direct decoding and live conversion, keeping the position. */
   const switchEngine = useCallback(async (target: Engine, reason = '') => {
     const id = activeRef.current; const video = videoRef.current;
@@ -390,7 +411,7 @@ export default function App() {
       if (reason) showOsd(reason);
     } catch (e) { notify(errorText(e, 'Could not open this video.')); }
   }, [now, startLive, showOsd, notify, rememberEngine]);
-  const importFiles = async (files: File[], source: 'files'|'folder'|null = null) => {
+  const importFiles = async (files: File[], source: 'files'|'folder'|null = null, play = false) => {
     if(busy || !ready || controlsLocked) return;
     setBusySource(source);
     const folderName = sourceFolderName(files);
@@ -400,7 +421,7 @@ export default function App() {
       setBusy(true);
       try {
         const records = await window.videe.importFiles(files);
-        await addNativeRecords(records, folderName, groups.map(group => ({ name: group.name, ids: idsFor(group.files, records) })));
+        await addNativeRecords(records, folderName, groups.map(group => ({ name: group.name, ids: idsFor(group.files, records) })), play);
       } catch { notify(t('Could not add videos. Try opening a folder.')); }
       finally { setBusy(false); }
       return;
@@ -422,10 +443,10 @@ export default function App() {
       if(transient) notify(t('Storage is full. Some videos are available for this session only.'));
       else if(invalid) notify(t(invalid === 1 ? 'Skipped 1 non-video file.' : 'Skipped {n} non-video files.', { n: invalid }));
       else if(!count) notify(first ? t('This video is already in your library.') : t('No videos in this folder.'));
-      if(first && !activeRef.current && !folderName && !scope) { visibleIds.current = itemsRef.current.map(i=>i.id); await openItem(first); }
+      if(first && !folderName && (play || (!activeRef.current && !scope))) { if (!activeRef.current) visibleIds.current = itemsRef.current.map(i=>i.id); await openItem(first); }
     } finally { setBusy(false); }
   };
-  const addNativeRecords = async (picked: MediaItem[], folderName = '', folders: {name:string;ids:string[]}[] = []) => {
+  const addNativeRecords = async (picked: MediaItem[], folderName = '', folders: {name:string;ids:string[]}[] = [], play = false) => {
     const known = new Set(itemsRef.current.map(i => i.id));
     const fresh = picked.filter(p => !known.has(p.id)).map(p=>({...p,originalName:p.name,name:importedName(p.name)}));
     await saveItems(fresh);
@@ -434,7 +455,7 @@ export default function App() {
     if(named.length) fileIntoFolders(named, folderName);
     else if(folderName) fileIntoFolder(folderName, picked.map(item=>item.id));
     else fileIntoScope(picked.map(item=>item.id));
-    if(picked[0] && !activeRef.current && !folderName && !scope) { visibleIds.current = next.map(i=>i.id); await openItem(next.find(i=>i.id===picked[0].id)!); }
+    if(picked[0] && !folderName && (play || (!activeRef.current && !scope))) { if (!activeRef.current) visibleIds.current = next.map(i=>i.id); await openItem(next.find(i=>i.id===picked[0].id)!); }
   };
   /** Play a file handed over by the OS (default app, "Open with", Dock/taskbar drop). */
   const playOpened = async (item: MediaItem | undefined) => {
@@ -553,6 +574,7 @@ export default function App() {
     }
     if (Number.isFinite(video.duration)) { video.currentTime = clampTime(seconds,video.duration); setPosition(video.currentTime); }
   }, [now, startLive]);
+  seekRef.current = seek;
   const nextVideo = useCallback((offset: number) => { const index = queue.current.indexOf(activeRef.current || ''); const item = itemsRef.current.find(i => i.id === queue.current[index+offset]); if(item) void openItem(item); }, [openItem]);
   const fullscreen = useCallback(async () => { const stage = stageRef.current; if(!stage || !activeRef.current) return; try { if(document.fullscreenElement) await document.exitFullscreen(); else if(stage.requestFullscreen) await stage.requestFullscreen(); else (videoRef.current as HTMLVideoElement & {webkitEnterFullscreen?:()=>void})?.webkitEnterFullscreen?.(); } catch { notify(t('Full screen is not available on this device.')); } }, [notify]);
   const clampVideoPan = useCallback((x:number, y:number, zoom:number) => {
@@ -637,8 +659,22 @@ export default function App() {
     if (document.activeElement instanceof HTMLSelectElement && stageRef.current?.contains(document.activeElement)) return;
     chromeHide.current = window.setTimeout(() => setChrome(false), CHROME_LEAVE_MS);
   }, [playing, error, controlsLocked, modal, editing, moreOpen]);
+  // Touch: double-tap the left or right side of the picture to go back or forward 10 seconds
+  // (keep tapping to go further); the middle still toggles full screen.
+  const lastPointer = useRef(''); const lastTap = useRef<{time:number;side:number}|null>(null);
+  const tapSide = (clientX: number) => { const rect = surfaceRef.current?.getBoundingClientRect(); if (!rect?.width) return 0; const x = (clientX - rect.left) / rect.width; return x < 0.35 ? -1 : x > 0.65 ? 1 : 0; };
   const handleVideoClick = (event: React.MouseEvent<HTMLVideoElement>) => {
     if (panWasDragged.current) { panWasDragged.current = false; return; }
+    if (lastPointer.current === 'touch' && videoZoom <= 1) {
+      const side = tapSide(event.clientX); const at = performance.now(); const previous = lastTap.current;
+      lastTap.current = {time: at, side};
+      if (side && previous && previous.side === side && at - previous.time < 400) {
+        window.clearTimeout(videoClick.current); videoClick.current = 0;
+        const from = pendingSeek.current ?? now(); const target = Math.max(0, Math.min(durationRef.current || Infinity, from + side * 10));
+        seek(target); showOsd(`${side > 0 ? '+10s' : '−10s'} · ${timeLabel(target)}`); setChrome(true);
+        return;
+      }
+    }
     if (event.detail > 1) return;
     if (!chrome) { revealChrome(); return; }
     window.clearTimeout(videoClick.current);
@@ -654,6 +690,7 @@ export default function App() {
     });
   };
   const startVideoPan = (event: React.PointerEvent<HTMLVideoElement>) => {
+    lastPointer.current = event.pointerType;
     if (videoZoom <= 1 || event.button !== 0) return;
     panDrag.current = {x:videoPan.x,y:videoPan.y,startX:event.clientX,startY:event.clientY}; panWasDragged.current = false;
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -667,6 +704,7 @@ export default function App() {
   const endVideoPan = (event: React.PointerEvent<HTMLVideoElement>) => { if (panDrag.current) event.currentTarget.releasePointerCapture(event.pointerId); panDrag.current = null; };
   const handleVideoDoubleClick = (event: React.MouseEvent<HTMLVideoElement>) => {
     event.preventDefault();
+    if (lastPointer.current === 'touch' && videoZoom <= 1 && tapSide(event.clientX)) return;
     window.clearTimeout(videoClick.current);
     videoClick.current = 0;
     void fullscreen();
@@ -764,15 +802,23 @@ export default function App() {
   useEffect(() => () => { window.clearTimeout(videoClick.current); window.clearTimeout(liveSeekTimer.current); window.clearTimeout(osdTimer.current); }, []);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (!activeRef.current || e.altKey) return;
+      if (!activeRef.current) return;
       if (e.key === 'Escape' && document.fullscreenElement && !e.ctrlKey && !e.metaKey) { e.preventDefault(); void document.exitFullscreen(); return; }
       if (controlsLocked || e.defaultPrevented || minimized) return;
-      if ((e.target as HTMLElement).closest('input,select,textarea,button,dialog,summary,a,[contenteditable]:not([contenteditable="false"]),[role="button"]') || modal || deleteIds || infoId) return;
+      if (ownsKey(e) || modal || deleteIds || infoId || document.querySelector('dialog[open]')) return;
+      // Alt+← (like a browser's Back) returns to the library.
+      if (e.altKey) { if (e.code === 'ArrowLeft' && !e.ctrlKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); goBackRef.current(); } return; }
       const key = e.key.toLowerCase();
+      if (e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); if (editing) setEditing(false); else goBackRef.current(); return; }
       if (editing && (e.ctrlKey || e.metaKey) && key === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
       if (editing && (e.ctrlKey || e.metaKey) && key === 'y') { e.preventDefault(); redo(); return; }
       if (e.ctrlKey || e.metaKey) return;
       if (e.shiftKey && key === 's') { e.preventDefault(); void snapshot(); return; }
+      // Shift+←/→ jumps a minute, for long videos.
+      if (e.shiftKey && (e.code === 'ArrowRight' || e.code === 'ArrowLeft')) {
+        e.preventDefault(); const step = e.code === 'ArrowRight' ? 60 : -60; const now0 = pendingSeek.current ?? now(); const length0 = durationRef.current || 0;
+        seek(now0 + step); showOsd(`${step > 0 ? '+' : '−'}1:00 · ${timeLabel(Math.max(0, Math.min(length0 || Infinity, now0 + step)))}`); revealChrome(); return;
+      }
       if (e.shiftKey) return;
       const video = videoRef.current;
       const time = pendingSeek.current ?? now();
@@ -782,8 +828,8 @@ export default function App() {
       if (editing && key === 's') { e.preventDefault(); splitAtPlayhead(); return; }
       if (editing && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); deleteSegment(); return; }
       if (e.code === 'Space' || key === 'k') { e.preventDefault(); togglePlay(); }
-      else if (e.code === 'ArrowRight') { e.preventDefault(); seek(time + 10); showOsd(`+10s · ${timeLabel(Math.min(length, time + 10))}`); }
-      else if (e.code === 'ArrowLeft') { e.preventDefault(); seek(time - 10); showOsd(`−10s · ${timeLabel(Math.max(0, time - 10))}`); }
+      else if (e.code === 'ArrowRight' || key === 'l') { e.preventDefault(); seek(time + 10); showOsd(`+10s · ${timeLabel(Math.min(length, time + 10))}`); }
+      else if (e.code === 'ArrowLeft' || key === 'j') { e.preventDefault(); seek(time - 10); showOsd(`−10s · ${timeLabel(Math.max(0, time - 10))}`); }
       else if (e.code === 'ArrowUp') { e.preventDefault(); setMuted(false); setPrefs(p => { const volume = Math.min(1, Math.round((p.volume + 0.05) * 100) / 100); showOsd(t('Volume {n}%', { n: Math.round(volume * 100) })); return { ...p, volume }; }); }
       else if (e.code === 'ArrowDown') { e.preventDefault(); setMuted(false); setPrefs(p => { const volume = Math.max(0, Math.round((p.volume - 0.05) * 100) / 100); showOsd(t('Volume {n}%', { n: Math.round(volume * 100) })); return { ...p, volume }; }); }
       else if (e.code === 'Home') { e.preventDefault(); seek(0); }
@@ -794,13 +840,14 @@ export default function App() {
       else if (key === 'e') { e.preventDefault(); toggleEditor(); }
       else if (key === 'f') void fullscreen();
       else if (key === 'r') { e.preventDefault(); rotateVideo(); }
+      else if (key === 'n' || key === 'p') { e.preventDefault(); const step = key === 'n' ? 1 : -1; const at = queue.current.indexOf(activeRef.current || ''); if (queue.current[at + step]) nextVideo(step); else showOsd(step > 0 ? t('This is the last video') : t('This is the first video')); }
       else if (key === 'm') { setMuted(value => { showOsd(value ? t('Sound on') : t('Muted')); return !value; }); }
       else if (key === 'c') { if (subtitle || embeddedTracks.length) setCaptions(value => { showOsd(value ? t('Subtitles off') : t('Subtitles on')); return !value; }); else setModal('subtitles'); }
       revealChrome();
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, [togglePlay, seek, fullscreen, modal, deleteIds, infoId, controlsLocked, minimized, subtitle, embeddedTracks.length, revealChrome, now, fps, editing, markIn, markOut, splitAtPlayhead, deleteSegment, undo, redo, snapshot, toggleEditor, showOsd, rotateVideo]);
+  }, [togglePlay, seek, fullscreen, modal, deleteIds, infoId, controlsLocked, minimized, subtitle, embeddedTracks.length, revealChrome, now, fps, editing, markIn, markOut, splitAtPlayhead, deleteSegment, undo, redo, snapshot, toggleEditor, showOsd, rotateVideo, nextVideo]);
   useEffect(() => {
     if (!active || !('mediaSession' in navigator)) return;
     const session = navigator.mediaSession;
@@ -946,7 +993,7 @@ export default function App() {
       if (seekOnLoad.current !== null) { video.currentTime = clampTime(seekOnLoad.current, finiteDuration); setPosition(video.currentTime); seekOnLoad.current = null; }
       else if (first) {
         const storedPosition = stored?.position || 0;
-        if((!startFromBeginning.current || forceResume.current) && (prefs.resume || forceResume.current) && storedPosition < finiteDuration - 2) { video.currentTime = storedPosition; setPosition(storedPosition); }
+        if((!startFromBeginning.current || forceResume.current) && (prefs.resume || forceResume.current) && storedPosition < finiteDuration - 2) { video.currentTime = storedPosition; setPosition(storedPosition); offerStartOver(storedPosition); }
       }
     }
     if((first && prefs.autoplay) || playAfterLoad.current) void video.play().catch(()=>{});
@@ -1107,7 +1154,7 @@ export default function App() {
   const activeSortKey = sortKey(scope, view, !!playlistOrder);
   const activeSort = (activeSortKey && folderSort[activeSortKey]) || { sort: prefs.sort, dir: prefs.sortDir };
   const filtered = useMemo(() => items
-    .filter(item => (!scope || collections.find(c=>c.id===scope)?.ids.includes(item.id)) && (view !== 'favorites' || item.favorite) && (view !== 'continue' || (item.position > 0 && item.position < item.duration - 2)) && item.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+    .filter(item => (!scope || collections.find(c=>c.id===scope)?.ids.includes(item.id)) && (view !== 'favorites' || item.favorite) && (view !== 'continue' || (item.position > 0 && item.position < item.duration - 2)) && matchesQuery(item.name, query))
     .sort((a,b) => playlistOrder ? playlistOrder.ids.indexOf(a.id)-playlistOrder.ids.indexOf(b.id) : compareMedia(a,b,activeSort.sort,activeSort.dir)), [items,view,query,activeSort.sort,activeSort.dir,scope,collections,playlistOrder]);
   visibleIds.current = filtered.map(i=>i.id);
   const counts = useMemo(() => ({
@@ -1157,6 +1204,28 @@ export default function App() {
     saveProgress(); setItems(itemsRef.current); setControlsLocked(false); setEditing(false);
     setVideoZoom(1); setVideoPan({x:0,y:0}); setMinimized(true); setViewSlide('in');
   };
+  // Library keys: Ctrl/⌘+F or / to search, Ctrl/⌘+A to select everything shown, Delete to remove the
+  // selection (asks first), Esc to clear it.
+  const libraryKeys = useRef<(e: KeyboardEvent) => void>(() => {});
+  libraryKeys.current = e => {
+    if (watching || e.defaultPrevented || e.altKey || modal || tourOpen || creating || deleteIds || infoId || document.querySelector('dialog[open]')) return;
+    const mod = e.ctrlKey || e.metaKey; const key = e.key.toLowerCase();
+    const search = document.querySelector<HTMLInputElement>('.search-box input');
+    if (search && ((mod && key === 'f' && !e.shiftKey) || (e.key === '/' && !mod && !ownsKey(e)))) { e.preventDefault(); search.focus(); search.select(); return; }
+    if (ownsKey(e)) return;
+    if (mod && key === 'a' && !e.shiftKey && filtered.length) { e.preventDefault(); setSelected(filtered.map(item => item.id)); return; }
+    if (mod) return;
+    if ((e.key === 'Delete' || (e.key === 'Backspace' && window.videe?.platform === 'darwin')) && selected.length) { e.preventDefault(); setDeleteIds(selected.slice()); return; }
+    if (e.key === 'Escape' && selected.length) { e.preventDefault(); setSelected([]); }
+  };
+  useEffect(() => { const handler = (e: KeyboardEvent) => libraryKeys.current(e); document.addEventListener('keydown', handler); return () => document.removeEventListener('keydown', handler); }, []);
+  const goBackRef = useRef(() => {}); goBackRef.current = () => { if (activeRef.current && !minimized) void minimizePlayer(); };
+  // The mouse's Back button (and Windows' browser-back command) returns from the player to the library.
+  useEffect(() => {
+    const back = (event: MouseEvent) => { if (event.button !== 3 || !watching || controlsLocked || modal || document.querySelector('dialog[open]')) return; event.preventDefault(); goBackRef.current(); };
+    window.addEventListener('mouseup', back);
+    return () => window.removeEventListener('mouseup', back);
+  }, [watching, controlsLocked, modal]);
   const closePlayer = () => {
     if(conversion !== null) { notify(t('Cancel the current video task before returning to the library.')); return; }
     saveProgress(); videoRef.current?.pause(); ++openSequence.current; window.clearTimeout(liveSeekTimer.current); pendingSeek.current = null;
@@ -1222,14 +1291,14 @@ export default function App() {
     onDragEnter={e => { e.preventDefault(); if(controlsLocked)return; if(e.dataTransfer.types.includes('Files')) { dragDepth.current++; setDragging(true); } }}
     onDragOver={e => e.preventDefault()}
     onDragLeave={e => { e.preventDefault(); if(--dragDepth.current <= 0) { dragDepth.current=0; setDragging(false); } }}
-    onDrop={e => { e.preventDefault(); dragDepth.current=0; setDragging(false); if (e.dataTransfer.files.length) void importFiles(Array.from(e.dataTransfer.files)); }}>
+    onDrop={e => { e.preventDefault(); dragDepth.current=0; setDragging(false); if (e.dataTransfer.files.length) void importFiles(Array.from(e.dataTransfer.files), null, true); }}>
     <a className="skip-link" href="#main">{t('Skip to content')}</a>
     <input ref={fileRef} className="file-input" type="file" accept="video/*,.mkv,.avi,.divx,.wmv,.asf,.flv,.f4v,.mpeg,.mpg,.m2ts,.mts,.ts,.3gp,.3g2,.ogv,.vob,.mxf,.dv,.hevc,.av1,.rm,.rmvb" multiple hidden onChange={e => { void importFiles(Array.from(e.target.files || []), 'files'); e.target.value=''; }}/>
     <input ref={bindFolderInput} className="folder-input" type="file" multiple hidden onChange={e => { const files = Array.from(e.target.files || []); e.target.value=''; if(!files.length) { notify(t('No videos in this folder.')); return; } void importFiles(files, 'folder'); }}/>
     <input ref={subtitleRef} type="file" accept=".srt,.vtt" hidden onChange={e => { void importSubtitle(e.target.files?.[0]); e.target.value=''; }}/>
 
     <header className="app-header" inert={controlsLocked}>
-      {watching ? <div className="player-heading"><IconButton icon={ArrowLeft} label={t('Back to library')} onClick={() => void minimizePlayer()}/><h1 title={active.name}>{active.name}</h1>{engineLabel && <button type="button" className={`engine-badge ${engine}`} onClick={() => setModal('playback')} title={t('Playback details')}><Zap size={13} aria-hidden="true"/>{engineLabel}</button>}</div>
+      {watching ? <div className="player-heading"><IconButton icon={ArrowLeft} label={t('Back to library')} onClick={() => void minimizePlayer()}/><h1 title={active.name}>{active.name.replace(/\.[^.]+$/, '')}</h1>{engineLabel && <button type="button" className={`engine-badge ${engine}`} onClick={() => setModal('playback')} title={t('Playback details')}><Zap size={13} aria-hidden="true"/>{engineLabel}</button>}</div>
         : <div className="brand"><img src="./icon.png" width="30" height="30" alt=""/><span>Videe</span></div>}
       <div className="header-actions">
         {!watching && <><button className="icon-button header-open-video" aria-label={t('Open video')} title={t('Open video')} disabled={busy || !ready} onClick={() => void pickFiles()}>{busy && busySource === 'files' ? <Loader2 size={18} className="spin" aria-hidden="true"/> : <Upload size={18} strokeWidth={1.8} aria-hidden="true"/>}</button><button className="icon-button header-open" aria-label={t('Open folder')} title={t('Open folder')} disabled={busy || !ready} onClick={() => void pickFolder()}>{busy && busySource === 'folder' ? <Loader2 size={18} className="spin" aria-hidden="true"/> : <FolderOpen size={18} strokeWidth={1.8} aria-hidden="true"/>}</button></>}
@@ -1262,7 +1331,7 @@ export default function App() {
             <IconButton icon={Maximize} label={t('Restore player')} onClick={()=>setMinimized(false)}/>
             <IconButton icon={X} label={t('Close player')} onClick={closePlayer}/>
           </div>}
-          <div className="player-controls" data-more={moreOpen ? '' : undefined} onPointerEnter={() => revealChrome(true)} onPointerLeave={() => revealChrome()} onFocusCapture={() => revealChrome(true)}>
+          <div className="player-controls" data-more={moreOpen ? '' : undefined} onMouseDown={event => { if ((event.target as HTMLElement).closest('button')) event.preventDefault(); }} onPointerEnter={() => revealChrome(true)} onPointerLeave={() => revealChrome()} onFocusCapture={() => revealChrome(true)}>
             <div className="seek-bar" data-loop={looping?'':undefined} data-live={engine === 'live' ? '' : undefined} inert={controlsLocked||undefined} style={{'--progress':`${duration ? position/duration*100 : 0}%`,'--loop-a':`${rangeStartPct}%`,'--loop-b':`${rangeEndPct}%`} as React.CSSProperties}
               onPointerEnter={() => loadFilmstrip()}
               onPointerMove={e => { if (!duration) return; const rect = e.currentTarget.getBoundingClientRect(); const pct = Math.max(0, Math.min(100, (e.clientX - rect.left) / rect.width * 100)); setHover({ t: pct / 100 * duration, pct }); }}
@@ -1287,7 +1356,7 @@ export default function App() {
                   <IconButton icon={controlsLocked ? LockKeyhole : LockKeyholeOpen} label={controlsLocked ? t('Unlock controls') : t('Lock controls')} active={controlsLocked} disabled={blockingJob} className="more-lock" onClick={()=>{setControlsLocked(locked=>!locked);setChrome(true);}}/>
                   <IconButton icon={LoopRangeIcon} label={t('Loop')} active={looping} disabled={!duration || !!error || blockingJob} onClick={toggleLoop}/>
                   <IconButton icon={prefs.repeat==='one'?Repeat1:Repeat} label={prefs.repeat==='off'?t('Repeat: Off'):prefs.repeat==='one'?t('Repeat: One'):t('Repeat: All')} active={prefs.repeat!=='off'} onClick={()=>setPrefs({...prefs,repeat:prefs.repeat==='off'?'one':prefs.repeat==='one'?'all':'off'})}/>
-                  <div className="volume-control"><IconButton icon={muted || prefs.volume===0 ? VolumeX : Volume2} label={muted ? t('Unmute') : t('Mute')} onClick={() => setMuted(!muted)}/><input type="range" aria-label={t('Volume')} title={`${Math.round((muted ? 0 : prefs.volume) * 100)}%`} min="0" max="1" step="0.01" value={muted ? 0 : prefs.volume} style={{'--progress':`${(muted ? 0 : prefs.volume) * 100}%`} as React.CSSProperties} onChange={e => { setMuted(false); setPrefs({...prefs,volume:Number(e.target.value)}); }}/></div>
+                  <div className="volume-control" onWheel={e => { if (!e.deltaY) return; setMuted(false); setPrefs(p => { const volume = Math.max(0, Math.min(1, Math.round((p.volume + (e.deltaY < 0 ? 0.05 : -0.05)) * 100) / 100)); showOsd(t('Volume {n}%', { n: Math.round(volume * 100) })); return { ...p, volume }; }); }}><IconButton icon={muted || prefs.volume===0 ? VolumeX : Volume2} label={muted ? t('Unmute') : t('Mute')} onClick={() => setMuted(!muted)}/><input type="range" aria-label={t('Volume')} title={`${Math.round((muted ? 0 : prefs.volume) * 100)}%`} min="0" max="1" step="0.01" value={muted ? 0 : prefs.volume} style={{'--progress':`${(muted ? 0 : prefs.volume) * 100}%`} as React.CSSProperties} onChange={e => { setMuted(false); setPrefs({...prefs,volume:Number(e.target.value)}); }}/></div>
                   <label className="speed-control"><span>{t('Speed')}</span><select className="speed-select" aria-label={t('Playback speed')} value={prefs.speed} onChange={e => setPrefs({...prefs,speed:Number(e.target.value)})}>{SPEEDS.map(speed => <option key={speed} value={speed}>{speed}×</option>)}</select></label>
                   <button aria-label={t('Subtitles')} title={t('Subtitles')} className={`icon-button caption-button ${subtitle && captions ? 'active' : ''}`} onClick={() => setModal('subtitles')}><Captions size={18} aria-hidden="true"/></button>
                   <IconButton icon={Camera} label={t('Save frame')} disabled={!source || !!error} onClick={() => void snapshot()}/>
@@ -1359,7 +1428,7 @@ export default function App() {
         <button type="button" className="setting-row setting-link" onClick={() => setModal('guide')}><span><span className="setting-link-label"><BookOpen size={16} aria-hidden="true"/>{t('Quick guide')}</span><small>{currentEdition() === 'mac' ? t('Illustrated steps for Mac · ⌘?') : currentEdition() === 'ios' ? t('Illustrated steps for iPhone and iPad') : t('Illustrated steps for Windows · F1')}</small></span><ChevronRight size={16} aria-hidden="true"/></button>
         <button type="button" className="setting-row setting-link" onClick={startTour}><span><span className="setting-link-label"><Sparkles size={16} aria-hidden="true"/>{t('Take the tour')}</span><small>{t('Key settings and where things are')}</small></span><ChevronRight size={16} aria-hidden="true"/></button>
         {!nativeShell && <a className="setting-row setting-link" href={siteHref}><span>{t('Get the app')}</span><ChevronRight size={16} aria-hidden="true"/></a>}
-        <details className="setting-disclosure help-details"><summary><span>{t('Shortcuts')}</span><ChevronRight size={16} aria-hidden="true"/></summary><div className="shortcuts">{([['Play / pause',['space','K']],['Seek',['left','right']],['Volume',['up','down']],['Jump',['0–9']],['Start / end',['Home','End']],['Speed',['[',']']],['Frame',[',','.']],['Full screen',['F']],['Mute',['M']],['Subtitles',['C']],['Save frame',['⇧','S']],['Editor',['E']],['Mark in / out',['I','O']],['Split',['S']],['Undo',['⌘/Ctrl','Z']],['Rename',['F2']],['Exit full screen',['esc']]] as const).map(([label,keys]) => <div key={label}><span>{t(label)}</span><span className="shortcut-keys"><ShortcutKeys keys={[...keys]}/></span></div>)}</div></details>
+        <details className="setting-disclosure help-details"><summary><span>{t('Shortcuts')}</span><ChevronRight size={16} aria-hidden="true"/></summary><div className="shortcuts">{([['Play / pause',['space','K']],['Seek',['left','right','J','L']],['Back / forward 1 minute',['⇧','left','right']],['Volume',['up','down']],['Jump',['0–9']],['Start / end',['Home','End']],['Speed',['[',']']],['Frame',[',','.']],['Previous / next video',['P','N']],['Rotate video',['R']],['Full screen',['F']],['Mute',['M']],['Subtitles',['C']],['Save frame',['⇧','S']],['Editor',['E']],['Mark in / out',['I','O']],['Split',['S']],['Undo',['⌘/Ctrl','Z']],['Rename',['F2']],['Search',['⌘/Ctrl','F']],['Select all',['⌘/Ctrl','A']],['Back to library',['esc']]] as const).map(([label,keys]) => <div key={label}><span>{t(label)}</span><span className="shortcut-keys"><ShortcutKeys keys={[...keys]}/></span></div>)}</div></details>
       </div></section>
     </Modal>}
     {modal === 'guide' && <QuickGuide version={appPackage.version} onClose={() => setModal(null)} onStartTour={startTour}/>}
@@ -1405,7 +1474,7 @@ export default function App() {
     {creating && <Modal title={creating === 'folder' ? t('New folder') : t('New playlist')} onClose={() => setCreating(null)}>
       <form className="create-form" onSubmit={e => { e.preventDefault(); createCollection(creating, newName); }}>
         <label>{creating === 'folder' ? t('Folder name') : t('Playlist name')}<input autoFocus value={newName} maxLength={80} onChange={e => setNewName(e.target.value)}/></label>
-        {selected.length > 0 && <p className="subtle-text">{selected.length} selected {selected.length === 1 ? 'video' : 'videos'} will be added.</p>}
+        {selected.length > 0 && <p className="subtle-text">{t(selected.length === 1 ? 'The selected video will be added.' : 'The {n} selected videos will be added.', { n: selected.length })}</p>}
         <div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setCreating(null)}>{t('Cancel')}</button><button type="submit" className="primary-button" disabled={!newName.trim()}>{t('Create')}</button></div>
       </form>
     </Modal>}

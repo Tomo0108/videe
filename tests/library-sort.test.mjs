@@ -29,3 +29,13 @@ test('compareMedia orders name, duration, size, and recently played', () => {
   assert.equal(normalizeDir('asc', 'size'), 'asc');
   assert.equal(normalizeDir('sideways', 'name'), 'asc');
 });
+
+test('search ignores width, case and kana, and matches every word', async () => {
+  const { matchesQuery } = await import('../src/library-sort.mjs');
+  assert.equal(matchesQuery('ＶＩＤＥＯ　旅行 2024.mp4', 'video 旅行'), true);
+  assert.equal(matchesQuery('カメラ テスト', 'かめら'), true);
+  assert.equal(matchesQuery('ｶﾒﾗ', 'カメラ'), true);
+  assert.equal(matchesQuery('旅行 2024', '2024 旅行'), true);
+  assert.equal(matchesQuery('旅行 2024', '旅行 2025'), false);
+  assert.equal(matchesQuery('anything', '   '), true);
+});
