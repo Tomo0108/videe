@@ -32,6 +32,8 @@ declare global {
       cacheInfo(): Promise<{ bytes: number }>;
       clearCache(): Promise<{ freed: number }>;
       forgetVideo(id: string): Promise<void>;
+      /** Ids whose file was moved, renamed or deleted (videos on an unplugged drive are not listed). */
+      missingVideos?(ids: string[]): Promise<string[]>;
       convertVideo(id: string): Promise<string>;
       cancelConversion(): Promise<void>;
       setLanguage?(language: 'ja' | 'en'): Promise<void>;

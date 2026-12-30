@@ -1006,9 +1006,9 @@ export default function App() {
     try { await window.videe.useOriginal(id); rememberEngine(id); const refreshed = await window.videe.analyzeVideo(id).catch(() => null); analysisRef.current = refreshed; setAnalysis(refreshed); await switchEngine(refreshed?.plan.mode === 'direct' ? 'direct' : 'live'); rememberEngine(id); }
     catch (e) { notify(errorText(e, 'Could not remove the playback copy.')); }
   };
-  const removeFromLibrary = async (ids: string[]) => {
+  const removeFromLibrary = async (ids: string[], quiet = false) => {
     const unique = [...new Set(ids)].filter(id => itemsRef.current.some(item => item.id === id));
-    if (!unique.length) { setDeleteIds(null); return; }
+    if (!unique.length) { if (!quiet) setDeleteIds(null); return false; }
     try {
       for (const id of unique) {
         const item = itemsRef.current.find(current => current.id === id);
@@ -1027,9 +1027,34 @@ export default function App() {
       setItems(next);
       setSelected(current => current.filter(id => !unique.includes(id)));
       saveCollections(collectionsRef.current.map(collection => ({ ...collection, ids: collection.ids.filter(id => !unique.includes(id)) })));
-      setDeleteIds(null);
-    } catch { notify(t('Could not remove this video. Cancel any active conversion first.')); }
+      if (!quiet) setDeleteIds(null);
+      return true;
+    } catch { if (!quiet) notify(t('Could not remove this video. Cancel any active conversion first.')); return false; }
   };
+  const removeFromLibraryRef = useRef(removeFromLibrary); removeFromLibraryRef.current = removeFromLibrary;
+  // Desktop: videos whose file was moved, renamed or deleted leave the library on their own. The check
+  // runs at launch, whenever the window comes back to the front, and when the player closes. The video
+  // on screen is left alone, and so are videos on a drive that isn't connected.
+  const pruneRunning = useRef(false); const pruneAt = useRef(0);
+  useEffect(() => {
+    if (!ready || !window.videe?.missingVideos) return;
+    const prune = async (force = false) => {
+      if (pruneRunning.current || (!force && Date.now() - pruneAt.current < 3000)) return;
+      const ids = itemsRef.current.filter(item => item.native && item.id !== activeRef.current).map(item => item.id);
+      if (!ids.length) return;
+      pruneRunning.current = true; pruneAt.current = Date.now();
+      try {
+        const missing = (await window.videe!.missingVideos!(ids)).filter(id => id !== activeRef.current);
+        if (missing.length && await removeFromLibraryRef.current(missing, true)) notify(missing.length === 1 ? t('Removed a video from the library because its file was moved or deleted.') : t('Removed {count} videos from the library because their files were moved or deleted.', { count: missing.length }));
+      } catch { /* Try again next time. */ }
+      finally { pruneRunning.current = false; }
+    };
+    void prune(true);
+    const onFocus = () => { void prune(); };
+    const onVisible = () => { if (document.visibilityState === 'visible') void prune(); };
+    window.addEventListener('focus', onFocus); document.addEventListener('visibilitychange', onVisible);
+    return () => { window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onVisible); };
+  }, [ready, activeId, notify]);
   const confirmDelete = async () => { if (deleteIds?.length) await removeFromLibrary(deleteIds); };
   const deleteCollection = async (collection: Collection) => {
     if (collection.kind === 'folder') await removeFromLibrary(collection.ids);

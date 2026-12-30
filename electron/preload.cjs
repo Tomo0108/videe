@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('videe', {
   cacheInfo: () => ipcRenderer.invoke('cache-info'),
   clearCache: () => ipcRenderer.invoke('clear-cache'),
   forgetVideo: id => ipcRenderer.invoke('forget-video', id),
+  missingVideos: ids => ipcRenderer.invoke('missing-videos', ids),
   convertVideo: id => ipcRenderer.invoke('convert-video', id),
   cancelConversion: () => ipcRenderer.invoke('cancel-conversion'),
   listSubtitles: id => ipcRenderer.invoke('list-subtitles', id),
