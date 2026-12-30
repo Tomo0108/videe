@@ -126,7 +126,7 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
+      "allowToChangeInstallationDirectory": false,
       "artifactName": "Videe-${version}-win-setup.exe"
     }
   },
