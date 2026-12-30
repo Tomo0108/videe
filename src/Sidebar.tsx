@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {Clock3,Film,Folder,FolderPlus,Heart,ListPlus,ListVideo,PanelLeftClose,PanelLeftOpen} from 'lucide-react';
 import type {Collection} from './organization';
 import {t} from './i18n.mjs';
+import {InlineName} from './InlineName';
 
 export const DRAG_TYPE = 'application/x-videe-ids';
 export type View = 'all' | 'favorites' | 'continue';
@@ -11,8 +12,9 @@ export function readDraggedIds(event:React.DragEvent) {
 }
 
 /** Library navigation with live counts, folders and playlists. Folders accept dragged videos. */
-export function Sidebar({view,scope,counts,collections,collapsed,onView,onScope,onCreate,onDropIds,onToggle}:{view:View;scope:string;counts:Record<View,number>&{collections:Record<string,number>};collections:Collection[];collapsed:boolean;onView:(view:View)=>void;onScope:(id:string)=>void;onCreate:(kind:'folder'|'playlist')=>void;onDropIds:(id:string,ids:string[])=>void;onToggle:()=>void}) {
+export function Sidebar({view,scope,counts,collections,collapsed,onView,onScope,onCreate,onDropIds,onRename,onToggle}:{view:View;scope:string;counts:Record<View,number>&{collections:Record<string,number>};collections:Collection[];collapsed:boolean;onView:(view:View)=>void;onScope:(id:string)=>void;onCreate:(kind:'folder'|'playlist')=>void;onDropIds:(id:string,ids:string[])=>void;onRename:(id:string,name:string)=>void;onToggle:()=>void}) {
   const [target,setTarget] = useState('');
+  const [renaming,setRenaming] = useState('');
   const destinations = [{id:'all' as View,label:t('All videos'),icon:Film},{id:'continue' as View,label:t('Continue watching'),icon:Clock3},{id:'favorites' as View,label:t('Favorites'),icon:Heart}];
   const folders = collections.filter(c => c.kind === 'folder');
   const playlists = collections.filter(c => c.kind === 'playlist');
@@ -21,7 +23,11 @@ export function Sidebar({view,scope,counts,collections,collapsed,onView,onScope,
     onDragLeave:() => setTarget(current => current === id ? '' : current),
     onDrop:(event:React.DragEvent) => { if (!event.dataTransfer.types.includes(DRAG_TYPE)) return; event.preventDefault(); event.stopPropagation(); setTarget(''); const ids = readDraggedIds(event); if (ids.length) onDropIds(id, ids); },
   });
-  const row = (collection:Collection) => <button key={collection.id} type="button" className={`sidebar-item${scope === collection.id ? ' selected' : ''}${target === collection.id ? ' drop-target' : ''}`} aria-label={collection.name} title={collection.name} aria-pressed={scope === collection.id} onClick={() => onScope(collection.id)} {...dropProps(collection.id)}>
+  // Double-click or F2 renames a folder or playlist in place.
+  const row = (collection:Collection) => renaming === collection.id && !collapsed ? <div key={collection.id} className="sidebar-item renaming">
+    {collection.kind === 'folder' ? <Folder size={18} aria-hidden="true"/> : <ListVideo size={18} aria-hidden="true"/>}
+    <InlineName className="sidebar-name-input" value={collection.name} maxLength={80} label={collection.kind === 'playlist' ? t('Rename playlist') : t('Rename folder')} returnFocus={() => document.querySelector<HTMLElement>(`.sidebar-item[data-collection="${collection.id}"]`)} onCommit={name => { onRename(collection.id, name); setRenaming(''); }} onCancel={() => setRenaming('')}/>
+  </div> : <button key={collection.id} type="button" data-collection={collection.id} className={`sidebar-item${scope === collection.id ? ' selected' : ''}${target === collection.id ? ' drop-target' : ''}`} aria-label={collection.name} title={collection.name} aria-pressed={scope === collection.id} onClick={() => onScope(collection.id)} onDoubleClick={() => { if (!collapsed) setRenaming(collection.id); }} onKeyDown={event => { if (event.key === 'F2' && !collapsed) { event.preventDefault(); setRenaming(collection.id); } }} {...dropProps(collection.id)}>
     {collection.kind === 'folder' ? <Folder size={18} aria-hidden="true"/> : <ListVideo size={18} aria-hidden="true"/>}
     <span className="sidebar-label-text">{collection.name}</span>
     <small className="sidebar-count">{counts.collections[collection.id] || 0}</small>
