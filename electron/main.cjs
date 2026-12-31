@@ -14,6 +14,9 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'videe', privileges: { standard:
 if (!app.isPackaged && process.env.VIDEE_TEST_USER_DATA) app.setPath('userData', process.env.VIDEE_TEST_USER_DATA);
 // One Videe at a time: opening a file from Finder/Explorer while Videe runs hands it to the open window.
 const primaryInstance = app.requestSingleInstanceLock();
+// Windows: give the window the same AppUserModelID as the Start menu shortcut (build.appId),
+// so the running app and a taskbar pin are one button and the pin points at the shortcut.
+if (process.platform === 'win32') app.setAppUserModelId('app.videe.player');
 if (!primaryInstance) app.quit();
 let win, registry = {}, processJob, registryFile, cacheDir, liveJob;
 let writeQueue = Promise.resolve();
